@@ -3,7 +3,7 @@
    Everything is painted with tiny text that says "I love you" in every language.
    1. fft()      radix-2 Cooley-Tukey, used for every smoothing step below
    2. lettering  low-passed Fourier series -> inverse FFT -> outline
-   3. petals     r(v), z(v), W(v) surfaces with FFT-smoothed ruffles
+   3. petals     cupped petals on nested shells, with FFT-smoothed ruffles
    4. drawing    WebGL2: shadow pass, lit pass, then the pass that turns it into text */
 
 const {PI, sin, cos, exp, sqrt, abs, max, min, tanh, pow, hypot} = Math;
@@ -109,7 +109,7 @@ const V = {
   cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
   norm: a => V.mul(a, 1 / (hypot(...a) || 1)),
 };
-const verts = [], index = [];                    // pos3 normal3 uv2 extra2 kind spare shade tone
+const verts = [], index = [];                    // pos3 normal3 uv2 extra2 kind ring shade tone
 let count = 0;
 /* Any surface f(u, v) with u in [-1, 1] and v in [0, 1]; normals from partial derivatives */
 function surface(nu, nv, f, info) {
@@ -126,10 +126,10 @@ function surface(nu, nv, f, info) {
     const a = base + j * (nu + 1) + i, b = a + nu + 1; index.push(a, a + 1, b, b, a + 1, b + 1);
   }
 }
-const heads = [];                               // where the tulips sit, so fillers can avoid them
-const PETAL = 0, GREEN = 1, SILK = 2, PAPER = 3, BLOSSOM = 4, FALLING = 5;
-const FLOWERS = 15, GOLDEN = PI * (3 - sqrt(5));
-const BIND = [0, -3.15, 0], H = 1.42;
+const heads = [];                               // where the peonies sit, so fillers can avoid them
+const PEONY = 0, GREEN = 1, SILK = 2, PAPER = 3, BLOSSOM = 4, FALLING = 5;
+const FLOWERS = 11, GOLDEN = PI * (3 - sqrt(5));
+const BIND = [0, -3.15, 0];
 
 function tube(path, radius, nu, nv, info) {
   surface(nu, nv, (u, t) => {
@@ -139,36 +139,37 @@ function tube(path, radius, nu, nv, info) {
   }, (u, t) => info(t));
 }
 
-function tulip(k) {
-  const rad = 1.84 * sqrt((k + .25) / FLOWERS), az = k * GOLDEN + PI / 2;   // Vogel's sunflower spiral
+/* Peony: rings of cupped petals on nested shells. alpha runs from the bottom of a
+   shell upwards; inner rings close over the top, outer rings open out. */
+function peony(place, size, tone) {
+  const RINGS = 7;
+  for (let i = 0; i < RINGS; i++) {
+    const o = i / (RINGS - 1), n = [3, 4, 5, 6, 6, 7, 7][i], shell = mix(.13, .60, pow(o, .85)) * size;
+    for (let p = 0; p < n; p++) {
+      const th0 = p / n * 2 * PI + i * 2.4 + (rnd() - .5) * .25, edge = smoothCurve(64, 7), curl = smoothCurve(64, 3), start = rnd();
+      const top = mix(2.75, 1.62, pow(o, 1.3)) + (rnd() - .5) * .22, half = PI / n * mix(1.75, 1.45, o), R = shell * mix(.96, 1.05, rnd());
+      surface(12, 14, (u, v) => {
+        v = max(0, min(1, v));
+        const lobes = 1 - .16 * u * u * u * u + .045 * edge(start + u * .22), a = mix(.25, top * lobes, v);
+        const wide = half * pow(sin(PI * (.10 + .56 * v)), .6), th = th0 + u * wide;
+        const lift = 1 + .05 * u + v * v * (.05 + .07 * o) + .035 * v * v * edge(start + .5 + u * .3) + .02 * curl(start + u * .1 + v * .2);
+        return place(R * lift * sin(a) * cos(th), .56 * size - R * lift * cos(a) * .88, R * lift * sin(a) * sin(th));
+      }, (u, v) => [0, 0, PEONY, o, mix(.42, 1, pow(v, 1.4)) * mix(.85, 1, o), tone]);
+    }
+  }
+}
+
+function flower(k) {
+  const rad = 1.86 * sqrt((k + .25) / FLOWERS), az = k * GOLDEN + PI / 2;   // Vogel's sunflower spiral
   const out = [cos(az), 0, sin(az)];
-  const at = [out[0] * rad, -.30 * rad * rad - .16 * out[2] * rad + (rnd() - .5) * .16, out[2] * rad];
+  const at = [out[0] * rad, -.32 * rad * rad - .30 * out[2] * rad + .12 + (rnd() - .5) * .16, out[2] * rad];
   heads.push(at);
-  const Y = V.norm([out[0] * rad * .24, 1, out[2] * rad * .24]);
+  const Y = V.norm([out[0] * rad * .40, 1, out[2] * rad * .40 + .45]);
   const X = V.norm(V.add(out, Y, -V.dot(out, Y))), Z = V.cross(X, Y);
   const place = (x, y, z) => [0, 1, 2].map(i => at[i] + X[i] * x + Y[i] * y + Z[i] * z);
-  const size = mix(1.0, 1.1, rnd()), close = mix(.24, .44, rnd()), tone = rnd();
-  const turn = (rnd() - .5) * .3;
+  const size = mix(1.12, 1.24, rnd()), tone = rnd();
 
-  for (let p = 0; p < 6; p++) {
-    const inner = p > 2, th0 = turn + (p % 3) * 2 * PI / 3 + (inner ? PI / 3 : 0);
-    const ruffle = smoothCurve(64, 4), wave = smoothCurve(64, 3), o = rnd() * .5;
-    const A = (inner ? .52 : .575) * size, h = H * size * (inner ? 1.0 : .97) * mix(.97, 1.03, rnd());
-    const flare = inner ? .0 : .07 * rnd();
-    const R = v => A * (1 - pow(1 - v, 3.1)) * (1 - close * pow(v, 2.4)) + flare * pow(v, 7);
-    const W = v => 1.3 * A * pow(v, .42) * pow(1 - v, .56) * 1.42;
-    const Phi = v => { const r = R(v) + 1e-4; return 1.16 * tanh(W(v) / r / 1.16); };
-    const f = (u, v) => {
-      v = max(0, min(1, v));
-      const th = th0 + u * Phi(v), rim = u * u * u * u * (1 - pow(v, 7));   // fades out at the tip
-      const r = R(v) + .02 * u * v                                    // each petal tucks under the next
-        - .022 * exp(-((u / .1) ** 2)) * sin(PI * v)                  // midrib
-        + .03 * rim * ruffle(o + v * .5) * v + .012 * wave(u * .25 + v * .2 + .5) * v * (1 - pow(v, 7));
-      const z = h * pow(v, 1.12) + .02 * rim * wave(o + v * .5) * v;
-      return place(r * cos(th), z, r * sin(th));
-    };
-    surface(30, 40, f, (u, v) => [0, 0, PETAL, 0, mix(.35, 1, min(1, v * 1.7)) * (inner ? .8 : 1), tone]);
-  }
+  peony(place, size, tone);
 
   /* Stem: a Bezier curve through the ribbon, swept by a circle */
   const tie = V.add(BIND, [out[0] * rad * .13, 0, out[2] * rad * .13]);
@@ -235,9 +236,9 @@ function spray(k, n) {
 /* Loose petals: the shader moves them, uv and text slots carry where each one starts */
 function fallingPetal(k) {
   const az = rnd() * 2 * PI, far = mix(2.9, 4.4, rnd()), size = mix(.2, .34, rnd()), start = k * .618 % 1, spin = rnd();
-  const base = count;
+  const base = count, tone = rnd();
   surface(6, 8, (u, v) => [size * .42 * pow(sin(PI * (.1 + .82 * v)), .7) * u, size * (.16 * u * u + .25 * (v - .5) ** 2), size * (v - .5)],
-    () => [start, spin, FALLING, 0, 1, rnd()]);
+    () => [start, spin, FALLING, 0, 1, tone]);
   for (let i = base; i < count; i++) { verts[i * 14 + 6] = far * cos(az); verts[i * 14 + 7] = far * sin(az); }
 }
 
@@ -260,7 +261,7 @@ const VS = `#version 300 es
 precision highp float; precision highp int;
 layout(location=0) in vec3 pos; layout(location=1) in vec3 nor; layout(location=2) in vec4 uvt; layout(location=3) in vec4 inf;
 uniform mat4 view, light; uniform float time;
-out vec3 P, N, L; out vec4 T; flat out float kind; out float shade, tone;
+out vec3 P, N, L; out vec4 T; flat out float kind, ring; out float shade, tone;
 void main(){
   vec3 p = pos; float s = pow(clamp((p.y + 3.) / 3., 0., 1.6), 2.);
   vec3 nn = nor; vec4 uvw = uvt;
@@ -272,13 +273,13 @@ void main(){
     p += vec3(uvt.x + .3 * sin(time * .5 + a), 3.6 - 9.6 * f, uvt.y); s = 0.; uvw = vec4(0., .7, 0., 0.);
   }
   p.xz += (inf.x > 2.5 && inf.x < 3.5 ? 0. : s) * .035 * vec2(sin(time * .8 + pos.x * .5), cos(time * .63 + pos.z * .5));
-  P = p; N = nn; T = uvw; kind = inf.x; shade = inf.z; tone = inf.w;
+  P = p; N = nn; T = uvw; kind = inf.x; ring = inf.y; shade = inf.z; tone = inf.w;
   vec4 l = light * vec4(p, 1.); L = l.xyz * .5 + .5;
   gl_Position = view * vec4(p, 1.);
 }`;
 const FS = `#version 300 es
 precision highp float; precision highp sampler2DShadow;
-in vec3 P, N, L; in vec4 T; flat in float kind; in float shade, tone;
+in vec3 P, N, L; in vec4 T; flat in float kind, ring; in float shade, tone;
 uniform vec3 eye, sun, rim; uniform sampler2D grain; uniform sampler2DShadow shadow;
 out vec4 color;
 void main(){
@@ -286,20 +287,17 @@ void main(){
   float side = dot(n, E) < 0. ? -1. : 1.;       // -1 is the outside of a petal
   vec4 g = texture(grain, kind < .5 ? vec2(T.x * .22 + tone * 7., T.y * .5 + tone * 3.) : vec2(T.x * .3 + tone, T.y * .4)) * 2. - 1.;
   vec3 base; float gloss, thin;
-  if (kind < .5) {
-    float v = T.y, edge = abs(T.x);
-    base = mix(vec3(.30, .001, .008), vec3(.56, .004, .014), smoothstep(.05, .9, v));
-    base = mix(base, vec3(.95, .085, .07), .7 * smoothstep(.62, 1., max(edge, v * .97)));   // pale rim
-    base = mix(base, vec3(.60, .42, .08), .75 * smoothstep(.13, .0, v));
-    base *= (1. + .17 * g.r) * mix(.88, 1.08, tone) * (1. - .16 * exp(-T.x * T.x * 220.) * (1. - v));
-    gloss = .30; thin = .55;
+  if (kind < .5) {                                // blush, deeper in the heart, pale at the rim
+    float rimward = smoothstep(.55, 1., max(T.y, abs(T.x) * .9));
+    base = mix(vec3(.52, .085, .135), mix(vec3(.66, .17, .215), vec3(.72, .24, .275), ring), smoothstep(.15, .9, T.y));
+    base = mix(base, vec3(.84, .43, .44), .75 * rimward) * (1. + .07 * g.r) * mix(vec3(.92, .80, .84), vec3(1.04), tone); gloss = .06; thin = .30;
   } else if (kind < 1.5) {
     base = mix(vec3(.030, .085, .030), vec3(.075, .165, .050), tone * .6 + .25 * g.g + .1);
     base *= 1. + .18 * sin(T.x * 34. + g.r); gloss = .22; thin = .3;
   } else if (kind < 2.5) { base = vec3(.62, .012, .035); gloss = .45; thin = .2; }
   else if (kind < 3.5) { base = mix(vec3(.50, .33, .21), vec3(.60, .42, .29), tone); gloss = .04; thin = .25; }
   else if (kind < 4.5) { base = mix(vec3(.80, .74, .60), vec3(.75, .30, .34), tone); gloss = .1; thin = .3; }
-  else { base = mix(vec3(.50, .004, .014), vec3(.75, .03, .035), tone); gloss = .2; thin = .6; }
+  else { base = mix(vec3(.60, .13, .17), vec3(.70, .26, .28), tone); gloss = .1; thin = .5; }
 
   n *= side;
   n = normalize(n + .05 * vec3(g.r, g.g, g.b) * (kind < 1.5 ? 1. : .2));
@@ -311,7 +309,7 @@ void main(){
   float back = max(0., dot(-n, sun)) * thin;     // light passing through the petal
   vec3 h = normalize(sun + E); float ndv = max(dot(n, E), 0.);
   float spec = pow(max(dot(n, h), 0.), 38.) * gloss, fres = pow(1. - ndv, 4.);
-  if (kind < .5) base *= mix(.30, 1., smoothstep(.04, .42, ndv));    // dark outline keeps flowers apart
+  if (kind < .5) base *= mix(.55, 1., smoothstep(.0, .35, ndv));     // dark outline keeps petals apart
   float sky = .5 + .5 * n.y;
   vec3 c = base * (vec3(1., .93, .85) * 2.2 * diff * mix(.10, 1., lit)
          + vec3(1., .45, .3) * back * mix(.25, 1., lit)
@@ -342,8 +340,8 @@ void main(){
     vec2 g = vec2(id.x, grid.y - 1. - id.y); float here = dist(g), front = here, around = 0.;
     for (int i = 0; i < 4; i++) { vec2 o4 = i == 0 ? vec2(1, 0) : i == 1 ? vec2(-1, 0) : i == 2 ? vec2(0, 1) : vec2(0, -1); front = min(front, dist(g + o4)); }
     for (int i = 0; i < 12; i++) { float q = float(i) * 2.4; around += clamp(here - dist(g + vec2(cos(q) * 1.8, sin(q)) * (1.5 + .45 * float(i))), 0., .8); }
-    k *= (1. - .55 * smoothstep(.10, .40, here - front)) * (1. - .75 * smoothstep(.05, .6, around / 12.));
-    o = k * (.60 + .62 * word) + word * .05 * k;
+    k *= (1. - .50 * smoothstep(.05, .30, here - front)) * (1. - .70 * smoothstep(.05, .6, around / 12.));
+    o = k * (.66 + .60 * word) + word * .05 * k;
   } else {
     vec2 star = floor(px / (cell.y * 2.)), f = fract(px / (cell.y * 2.)) - .5;
     float h = hash(star), tw = .5 + .5 * sin(time * (.4 + h * 40. - floor(h * 40.)) + h * 900.);
@@ -366,7 +364,7 @@ function start() {
   const gl = canvas.getContext('webgl2', {antialias: false, alpha: false, powerPreference: 'high-performance'});
   if (!gl) { msg.textContent = 'This bouquet needs WebGL 2. Please open it in an up-to-date browser.'; return; }
 
-  for (let k = 0; k < FLOWERS; k++) tulip(k);
+  for (let k = 0; k < FLOWERS; k++) flower(k);
   for (let k = 0; k < 13; k++) leaf(k, 13);
   for (let k = 0; k < 90; k++) spray(k, 90);
   paper(); ribbon();
@@ -412,7 +410,7 @@ function start() {
   let picture = null, depth = null, cw = 0, ch = 0, cols = 0, rows = 0;
   function resize(w, h, dpr) {
     canvas.width = w; canvas.height = h;
-    ch = Math.round(max(5.5, min(10, min(innerWidth * 1.35, innerHeight) / 140)) * dpr); cw = Math.round(ch * .56);
+    ch = Math.round(max(3.8, min(9, min(innerWidth * 1.35, innerHeight) / 165)) * dpr); cw = Math.round(ch * .56);
     cols = Math.ceil(w / cw); rows = Math.ceil(h / ch);
     const W = cols * 8, HH = rows * 16, n = min(4, gl.getParameter(gl.MAX_SAMPLES));
     gl.deleteTexture(picture); picture = gl.createTexture();
