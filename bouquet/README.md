@@ -1,6 +1,6 @@
-# I love you, in peonies
+# I love you, in lilies
 
-A paper-wrapped bouquet of 11 light pink peonies on black, drawn entirely from equations. Everything in it is painted with tiny text that says "I love you" in 57 languages.
+A paper-wrapped bouquet of 9 pink lilies on black, drawn entirely from equations. Everything in it is painted with tiny text that says "I love you" in 57 languages.
 
 **Live:** https://mohavii.github.io/test/bouquet/
 
@@ -12,9 +12,9 @@ Open `index.html` in any modern browser. Drag to turn, scroll or pinch to zoom, 
 
 | Part | Equation |
 | --- | --- |
-| Peony petals | 7 rings of cupped petals on nested shells: `r = R sin α`, `z = -0.88 R cos α`, where `α` runs up the shell |
-| Petal width | `W(v) ∝ sin(π(0.10 + 0.56 v))^0.6` |
-| Flower positions | `ρ = 1.86 √((k + ¼)/11)`, `θ = k π(3 - √5)` (sunflower spiral) |
+| Lily petals | the midrib's angle from the flower axis is `φ(v) = a + b v^1.4`, so each petal curls back |
+| Petal width | `W(v) ∝ v^0.62 (1 - v)^0.62` |
+| Flower positions | `ρ = 1.72 √((k + ¼)/9)`, `θ = k π(3 - √5)` (sunflower spiral) |
 | Paper wrap | `r(q) = 0.4 + 3.2 q^0.76`, plus sine pleats |
 | Stems | cubic Bézier curves swept by a circle |
 | Bow | `x = sin πt`, `z = sin 2πt` |

@@ -3,7 +3,7 @@
    Everything is painted with tiny text that says "I love you" in every language.
    1. fft()      radix-2 Cooley-Tukey, used for every smoothing step below
    2. lettering  low-passed Fourier series -> inverse FFT -> outline
-   3. petals     cupped petals on nested shells, with FFT-smoothed ruffles
+   3. petals     midribs that curl by phi(v) = a + b v^1.4, with FFT-smoothed ruffles
    4. drawing    WebGL2: shadow pass, lit pass, then the pass that turns it into text */
 
 const {PI, sin, cos, exp, sqrt, abs, max, min, tanh, pow, hypot} = Math;
@@ -126,9 +126,9 @@ function surface(nu, nv, f, info) {
     const a = base + j * (nu + 1) + i, b = a + nu + 1; index.push(a, a + 1, b, b, a + 1, b + 1);
   }
 }
-const heads = [];                               // where the peonies sit, so fillers can avoid them
-const PEONY = 0, GREEN = 1, SILK = 2, PAPER = 3, BLOSSOM = 4, FALLING = 5;
-const FLOWERS = 11, GOLDEN = PI * (3 - sqrt(5));
+const heads = [];                               // where the lilies sit, so fillers can avoid them
+const LILY = 0, GREEN = 1, SILK = 2, PAPER = 3, BLOSSOM = 4, FALLING = 5;
+const FLOWERS = 9, GOLDEN = PI * (3 - sqrt(5));
 const BIND = [0, -3.15, 0];
 
 function tube(path, radius, nu, nv, info) {
@@ -139,42 +139,61 @@ function tube(path, radius, nu, nv, info) {
   }, (u, t) => info(t));
 }
 
-/* Peony: rings of cupped petals on nested shells. alpha runs from the bottom of a
-   shell upwards; inner rings close over the top, outer rings open out. */
-function peony(place, size, tone) {
-  const RINGS = 7;
-  for (let i = 0; i < RINGS; i++) {
-    const o = i / (RINGS - 1), n = [3, 4, 5, 6, 6, 7, 7][i], shell = mix(.13, .60, pow(o, .85)) * size;
-    for (let p = 0; p < n; p++) {
-      const th0 = p / n * 2 * PI + i * 2.4 + (rnd() - .5) * .25, edge = smoothCurve(64, 7), curl = smoothCurve(64, 3), start = rnd();
-      const top = mix(2.75, 1.62, pow(o, 1.3)) + (rnd() - .5) * .22, half = PI / n * mix(1.75, 1.45, o), R = shell * mix(.96, 1.05, rnd());
-      surface(12, 14, (u, v) => {
-        v = max(0, min(1, v));
-        const lobes = 1 - .16 * u * u * u * u + .045 * edge(start + u * .22), a = mix(.25, top * lobes, v);
-        const wide = half * pow(sin(PI * (.10 + .56 * v)), .6), th = th0 + u * wide;
-        const lift = 1 + .05 * u + v * v * (.05 + .07 * o) + .035 * v * v * edge(start + .5 + u * .3) + .02 * curl(start + u * .1 + v * .2);
-        return place(R * lift * sin(a) * cos(th), .56 * size - R * lift * cos(a) * .88, R * lift * sin(a) * sin(th));
-      }, (u, v) => [0, 0, PEONY, o, mix(.42, 1, pow(v, 1.4)) * mix(.85, 1, o), tone]);
-    }
+/* Lily: six tepals. Each midrib is a curve whose angle from the flower axis grows with v,
+   phi(v) = a + b v^1.4, so it leaves the throat steeply and curls back past the horizontal. */
+function lily(place, size, tone) {
+  const turn = rnd() * PI;
+  for (let p = 0; p < 6; p++) {
+    const inner = p % 2, th = turn + p * PI / 3 + (rnd() - .5) * .10, c = cos(th), s = sin(th);
+    const L = (inner ? 1.10 : 1.14) * size * mix(.95, 1.05, rnd()), a = inner ? .30 : .38, b = mix(1.45, 1.95, rnd());
+    const phi = v => a + b * pow(v, 1.4), N = 60, rib = [[.05 * size, 0]];
+    for (let i = 0; i < N; i++) { const f = phi((i + .5) / N); rib.push([rib[i][0] + sin(f) * L / N, rib[i][1] + cos(f) * L / N]); }
+    const edge = smoothCurve(64, 5), sway = smoothCurve(64, 2), start = rnd(), W = (inner ? .43 : .32) * size;
+    surface(16, 34, (u, v) => {
+      v = max(0, min(1, v));
+      const i = min(N - 1, v * N | 0), f = v * N - i, r = mix(rib[i][0], rib[i + 1][0], f), y = mix(rib[i][1], rib[i + 1][1], f), g = phi(v);
+      const half = W * pow(v + .02, .62) * pow(1 - v, .62) + .015, across = u * half + .05 * v * v * sway(start + v * .3);
+      const up = half * .34 * u * u - .022 * exp(-((u / .13) ** 2)) * (1 - v) + .022 * u * u * edge(start + v * .5 + (u > 0 ? .5 : 0)) * v;
+      const R = r - cos(g) * up, Y = y + sin(g) * up;        // the trough of the tepal, along its normal
+      return place(R * c - across * s, Y, R * s + across * c);
+    }, (u, v) => [0, 0, LILY, inner, mix(.55, 1, min(1, v * 3)), tone]);
+  }
+  for (let j = 0; j < 7; j++) {                    // six stamens and a pistil
+    const pistil = j == 6, th = turn + (j + .5) * PI / 3, out = pistil ? .05 : .30, tall = (pistil ? .84 : .70) * size;
+    const line = t => { const x = (pistil ? out * t : .03 + out * pow(t, 1.8)) * size; return place(x * cos(th), tall * t, x * sin(th)); };
+    tube(t => line(1 - t), () => pistil ? .022 : .014, 6, 10, () => [0, 0, BLOSSOM, 2, 1, 1]);
+    const tip = line(1), l = pistil ? .035 : .085, w = pistil ? .045 : .030, d = [-sin(th), 0, cos(th)];
+    surface(8, 6, (u, v) => { const m = sin(PI * v), x = w * m * cos(-u * PI), y = w * m * sin(-u * PI), z = -l * cos(PI * v);
+      return [tip[0] + d[0] * z + d[2] * x, tip[1] + y, tip[2] + d[2] * z - d[0] * x]; }, () => [0, 0, BLOSSOM, pistil ? 2 : 1, 1, 1]);
   }
 }
 
+/* A closed bud: a six-sided spindle */
+function bud(k) {
+  const az = [2.5, .75, 3.7, 5.6][k], out = [cos(az), 0, sin(az)], base = [out[0] * 1.75, -.15 + (k % 2) * .25 - out[2] * .2, out[2] * 1.6];
+  const Y = V.norm([out[0] * .45, 1, out[2] * .45]), X = V.norm(V.add(out, Y, -V.dot(out, Y))), Z = V.cross(X, Y), tone = rnd();
+  surface(36, 20, (u, v) => { const a = -u * PI, w = (.03 + .15 * pow(sin(PI * pow(max(0, min(1, v)), .8)), 1.1)) * (1 + .09 * cos(6 * a));
+    return [0, 1, 2].map(i => base[i] + X[i] * w * cos(a) + Y[i] * v * .95 + Z[i] * w * sin(a)); }, (u, v) => [0, 0, BLOSSOM, 3, 1, v]);
+  const mid = V.add([base[0] * .62, base[1], base[2] * .62], [0, -1.3, 0]);
+  tube(t => [0, 1, 2].map(i => (1 - t) ** 2 * base[i] + 2 * t * (1 - t) * mid[i] + t * t * BIND[i]), () => .038, 8, 24, t => [0, 0, GREEN, 0, 1 - .6 * t, tone]);
+}
+
 function flower(k) {
-  const rad = 1.86 * sqrt((k + .25) / FLOWERS), az = k * GOLDEN + PI / 2;   // Vogel's sunflower spiral
+  const rad = 1.72 * sqrt((k + .25) / FLOWERS), az = k * GOLDEN + PI / 2;   // Vogel's sunflower spiral
   const out = [cos(az), 0, sin(az)];
   const at = [out[0] * rad, -.32 * rad * rad - .30 * out[2] * rad + .12 + (rnd() - .5) * .16, out[2] * rad];
   heads.push(at);
-  const Y = V.norm([out[0] * rad * .40, 1, out[2] * rad * .40 + .45]);
+  const Y = V.norm([out[0] * rad * .42, 1, out[2] * rad * .42 + .75]);
   const X = V.norm(V.add(out, Y, -V.dot(out, Y))), Z = V.cross(X, Y);
   const place = (x, y, z) => [0, 1, 2].map(i => at[i] + X[i] * x + Y[i] * y + Z[i] * z);
-  const size = mix(1.12, 1.24, rnd()), tone = rnd();
+  const size = mix(1.18, 1.30, rnd()), tone = rnd();
 
-  peony(place, size, tone);
+  lily(place, size, tone);
 
   /* Stem: a Bezier curve through the ribbon, swept by a circle */
   const tie = V.add(BIND, [out[0] * rad * .13, 0, out[2] * rad * .13]);
   const end = [-out[0] * rad * .25 + (rnd() - .5) * .2, -4.35 - rnd() * .22, -out[2] * rad * .3 + (rnd() - .5) * .2];
-  const mid = V.add([at[0] * .66, at[1], at[2] * .66], Y, -1.4), wob = smoothCurve(64, 3);
+  const mid = V.add([at[0] * .66, at[1] - .8, at[2] * .66], Y, -.6), wob = smoothCurve(64, 3);
   const path = t => {
     if (t < .7) { const s = t / .7, q = 1 - s;
       const c = V.add(tie, V.add(tie, end, -1), .5);
@@ -221,7 +240,7 @@ function paper() {
 /* Filler sprays: thin stems with little round blossoms */
 function spray(k, n) {
   const az = k * GOLDEN + .8, rad = 2.0 * sqrt((k + .5) / n), out = [cos(az), 0, sin(az)];
-  if (out[2] * rad > .1 || heads.some(h => hypot(h[0] - out[0] * rad, h[2] - out[2] * rad) < .52)) return;
+  if (out[2] * rad > .1 || heads.some(h => hypot(h[0] - out[0] * rad, h[2] - out[2] * rad) < .60)) return;
   const top = [out[0] * rad, -.26 * rad * rad + mix(.95, 1.75, rnd()) - (out[2] > .3 ? .35 : 0), out[2] * rad], mid = [top[0] * .62, mix(BIND[1], top[1], .48), top[2] * .62];
   const path = t => [0, 1, 2].map(i => (1 - t) ** 2 * top[i] + 2 * t * (1 - t) * mid[i] + t * t * BIND[i]);
   tube(path, () => .016, 5, 24, t => [0, 0, GREEN, 0, 1 - .6 * t, .9]);
@@ -287,16 +306,23 @@ void main(){
   float side = dot(n, E) < 0. ? -1. : 1.;       // -1 is the outside of a petal
   vec4 g = texture(grain, kind < .5 ? vec2(T.x * .22 + tone * 7., T.y * .5 + tone * 3.) : vec2(T.x * .3 + tone, T.y * .4)) * 2. - 1.;
   vec3 base; float gloss, thin;
-  if (kind < .5) {                                // blush, deeper in the heart, pale at the rim
-    float rimward = smoothstep(.55, 1., max(T.y, abs(T.x) * .9));
-    base = mix(vec3(.52, .085, .135), mix(vec3(.66, .17, .215), vec3(.72, .24, .275), ring), smoothstep(.15, .9, T.y));
-    base = mix(base, vec3(.84, .43, .44), .75 * rimward) * (1. + .07 * g.r) * mix(vec3(.92, .80, .84), vec3(1.04), tone); gloss = .06; thin = .30;
+  if (kind < .5) {                                // deep stripe, blush, near-white edge, freckles, green throat
+    float x = abs(T.x), v = T.y;
+    base = mix(vec3(.66, .045, .130), vec3(.74, .20, .27), smoothstep(.04, .48, x + .25 * v * v));
+    base = mix(base, vec3(.86, .60, .60), smoothstep(.50, .95, x + .22 * smoothstep(.75, 1., v)));
+    vec2 q = vec2(T.x * 4.5, v * 17.), id = floor(q); float h = fract(sin(dot(id, vec2(41.3, 289.1)) + ring * 7.) * 4375.85);
+    float dotted = smoothstep(.36, .20, length(fract(q) - .5 - .22 * vec2(h - .5, fract(h * 9.) - .5))) * step(.45, h);
+    base = mix(base, vec3(.28, .005, .035), .85 * dotted * smoothstep(.10, .18, v) * smoothstep(.66, .45, v) * smoothstep(.85, .6, x));
+    base = mix(base, vec3(.42, .50, .14), smoothstep(.17, .03, v));
+    base *= (1. + .07 * g.r) * mix(.93, 1.05, tone); gloss = .14; thin = .35;
   } else if (kind < 1.5) {
     base = mix(vec3(.030, .085, .030), vec3(.075, .165, .050), tone * .6 + .25 * g.g + .1);
     base *= 1. + .18 * sin(T.x * 34. + g.r); gloss = .22; thin = .3;
   } else if (kind < 2.5) { base = vec3(.62, .012, .035); gloss = .45; thin = .2; }
   else if (kind < 3.5) { base = mix(vec3(.50, .33, .21), vec3(.60, .42, .29), tone); gloss = .04; thin = .25; }
-  else if (kind < 4.5) { base = mix(vec3(.80, .74, .60), vec3(.75, .30, .34), tone); gloss = .1; thin = .3; }
+  else if (kind < 4.5) { 
+    base = ring < .5 ? mix(vec3(.80, .74, .60), vec3(.75, .30, .34), tone) : ring < 1.5 ? vec3(.42, .085, .015) : ring < 2.5 ? vec3(.55, .62, .30)
+         : mix(vec3(.22, .34, .09), vec3(.78, .30, .34), smoothstep(.05, .6, tone)); gloss = .1; thin = .3; }
   else { base = mix(vec3(.60, .13, .17), vec3(.70, .26, .28), tone); gloss = .1; thin = .5; }
 
   n *= side;
@@ -309,7 +335,7 @@ void main(){
   float back = max(0., dot(-n, sun)) * thin;     // light passing through the petal
   vec3 h = normalize(sun + E); float ndv = max(dot(n, E), 0.);
   float spec = pow(max(dot(n, h), 0.), 38.) * gloss, fres = pow(1. - ndv, 4.);
-  if (kind < .5) base *= mix(.55, 1., smoothstep(.0, .35, ndv));     // dark outline keeps petals apart
+  if (kind < .5) base *= mix(.60, 1., smoothstep(.0, .30, ndv));     // dark outline keeps petals apart
   float sky = .5 + .5 * n.y;
   vec3 c = base * (vec3(1., .93, .85) * 2.2 * diff * mix(.10, 1., lit)
          + vec3(1., .45, .3) * back * mix(.25, 1., lit)
@@ -367,6 +393,7 @@ function start() {
   for (let k = 0; k < FLOWERS; k++) flower(k);
   for (let k = 0; k < 13; k++) leaf(k, 13);
   for (let k = 0; k < 90; k++) spray(k, 90);
+  for (let k = 0; k < 4; k++) bud(k);
   paper(); ribbon();
   for (let k = 0; k < 34; k++) fallingPetal(k);
 
@@ -455,7 +482,7 @@ function start() {
     const dpr = min(devicePixelRatio || 1, 2), w = max(1, innerWidth * dpr | 0), h = max(1, innerHeight * dpr | 0);
     if (canvas.width != w || canvas.height != h) resize(w, h, dpr);
     const aspect = cols * cw / (rows * ch), fov = .5, focal = 1 / Math.tan(fov / 2);
-    const dist = max(3.75, 3.35 / aspect) * focal / zoom + 1.2;
+    const dist = max(3.72, 3.35 / aspect) * focal / zoom + 1.2;
     const mid = [0, mix(-1.32, -.1, min(1, max(0, (zoom - 1) / 1.2))), 0];
     const dir = (y, p) => [sin(y) * cos(p), sin(p), cos(y) * cos(p)];
     const eye = V.add(mid, dir(-turn, pitch), dist), sun = dir(-turn - .62, .80), rim = dir(-turn + 2.5, .5);
