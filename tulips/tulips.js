@@ -2,7 +2,7 @@
 /* A bouquet from equations. No images, no 3D models, no fonts, no libraries.
    Everything is painted with tiny text that says "I love you" in every language.
    1. fft()      radix-2 Cooley-Tukey, used for every smoothing step below
-   2. lettering  Fourier series -> outline -> 2D FFT Gaussian low-pass
+   2. lettering  low-passed Fourier series -> inverse FFT -> outline
    3. petals     r(v), z(v), W(v) surfaces with FFT-smoothed ruffles
    4. drawing    WebGL2: shadow pass, lit pass, then the pass that turns it into text */
 
@@ -68,9 +68,6 @@ function smoothField(n, cx, cy) {
 }
 
 /* ---------- 2. Lettering ---------- */
-const S = 512;
-const pad = Object.assign(document.createElement('canvas'), {width: S, height: S});
-const pen = pad.getContext('2d', {willReadFrequently: true});
 /* z(t) = sum c_k e^(2 pi i k t), added to the current path */
 function trace(pen, curves, n, x, y, scale) {
   for (const c of curves) {
@@ -81,29 +78,6 @@ function trace(pen, curves, n, x, y, scale) {
     pen.closePath();
   }
 }
-function ink(phrase) {
-  pen.fillStyle = '#000'; pen.fillRect(0, 0, S, S); pen.fillStyle = '#fff'; pen.beginPath();
-  trace(pen, phrase[3], 512, S / 2, S / 2, phrase[2] * S);
-  pen.fill('nonzero');
-  const d = pen.getImageData(0, 0, S, S).data, out = new Float64Array(S * S);
-  for (let i = 0; i < S * S; i++) out[i] = d[i * 4] / 255;
-  return out;
-}
-/* Two phrases share one complex FFT, as real and imaginary parts. Channel R is the
-   letter with a tight Gaussian low-pass, channel G is a wide one: the glow. */
-function letterLayers(a, b) {
-  const re = ink(a), im = b ? ink(b) : new Float64Array(S * S), out = [new Uint8Array(S * S * 2), new Uint8Array(S * S * 2)];
-  fft2(re, im, S);
-  [1.3, 11].forEach((sigma, ch) => {
-    const r = re.slice(), m = im.slice(), q = 2 * (PI * sigma / S) ** 2;
-    const g = Float64Array.from({length: S}, (_, i) => exp(-q * freq(i, S) ** 2));
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = y * S + x, h = g[x] * g[y]; r[i] *= h; m[i] *= h; }
-    fft2(r, m, S, true);
-    for (let i = 0; i < S * S; i++) { out[0][i * 2 + ch] = max(0, min(255, r[i] * 255)); out[1][i * 2 + ch] = max(0, min(255, m[i] * 255)); }
-  });
-  return out;
-}
-
 /* Running text: rows of one-line phrases, spaced to fill each row exactly so it can repeat */
 const ROWS = 16, ROW_W = 2048, ROW_H = 32;
 function runningText() {
@@ -113,14 +87,14 @@ function runningText() {
   for (let row = 0; row < ROWS; row++) {
     const line = []; let used = 0;
     for (;;) {
-      const [x0, x1, y0, y1] = LETTERS[next % LETTERS.length][4], s = min(27, 29 / (y1 - y0)), w = (x1 - x0) * s;
+      const [x0, x1, y0, y1] = LETTERS[next % LETTERS.length][2], s = min(27, 29 / (y1 - y0)), w = (x1 - x0) * s;
       if (used + w + 14 > ROW_W) break;
       line.push([LETTERS[next % LETTERS.length], s, w]); used += w + 14; next++;
     }
     const gap = 14 + (ROW_W - used) / line.length; let x = gap / 2;
     for (const [p, s, w] of line) {
-      const [x0, , y0, y1] = p[4];
-      g.beginPath(); trace(g, p[5], 64, x - x0 * s, (row + .5) * ROW_H + (y0 + y1) / 2 * s, s); g.fill('nonzero');
+      const [x0, , y0, y1] = p[2];
+      g.beginPath(); trace(g, p[3], 64, x - x0 * s, (row + .5) * ROW_H + (y0 + y1) / 2 * s, s); g.fill('nonzero');
       x += w + gap;
     }
   }
@@ -135,7 +109,7 @@ const V = {
   cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
   norm: a => V.mul(a, 1 / (hypot(...a) || 1)),
 };
-const verts = [], index = [];                    // pos3 normal3 uv2 text2 kind layer shade tone
+const verts = [], index = [];                    // pos3 normal3 uv2 extra2 kind spare shade tone
 let count = 0;
 /* Any surface f(u, v) with u in [-1, 1] and v in [0, 1]; normals from partial derivatives */
 function surface(nu, nv, f, info) {
@@ -193,9 +167,7 @@ function tulip(k) {
       const z = h * pow(v, 1.12) + .02 * rim * wave(o + v * .5) * v;
       return place(r * cos(th), z, r * sin(th));
     };
-    const layer = inner ? -1 : (p * FLOWERS + k) % LETTERS.length;
-    surface(30, 40, f, (u, v) => [.5 - u * Phi(v) * R(v) / (1.06 * size), .5 + (h * pow(v, 1.12) - .57 * h) / (1.06 * size),
-      PETAL, layer, mix(.35, 1, min(1, v * 1.7)) * (inner ? .8 : 1), tone]);
+    surface(30, 40, f, (u, v) => [0, 0, PETAL, 0, mix(.35, 1, min(1, v * 1.7)) * (inner ? .8 : 1), tone]);
   }
 
   /* Stem: a Bezier curve through the ribbon, swept by a circle */
@@ -209,7 +181,7 @@ function tulip(k) {
     }
     return V.add(tie, V.add(end, tie, -1), (t - .7) / .3);
   };
-  tube(path, () => .052, 10, 44, t => [0, 0, GREEN, -1, t < .7 ? mix(.95, .4, t / .7) : .8, tone]);
+  tube(path, () => .052, 10, 44, t => [0, 0, GREEN, 0, t < .7 ? mix(.95, .4, t / .7) : .8, tone]);
 }
 
 function leaf(k, n) {
@@ -222,7 +194,7 @@ function leaf(k, n) {
     const tw = twist * t, s = V.add(V.mul(side, cos(tw)), [0, 1, 0], sin(tw) * .7);
     const half = w * 1.9 * pow(t + .02, .5) * pow(1 - t, .75);
     return V.add(V.add(c, s, u * half), V.add(V.mul(out, -.8), [0, 1, 0], .5), half * .42 * u * u + .035 * u * u * wave(t * .7 + u * .06));
-  }, (u, t) => [0, 0, GREEN, -1, mix(.4, .95, t), tone]);
+  }, (u, t) => [0, 0, GREEN, 0, mix(.4, .95, t), tone]);
 }
 
 /* Paper: a pleated cone, low in front and tall behind, plus a skirt under the bow */
@@ -237,12 +209,12 @@ function paper() {
       const lip = max(0, s - .8) * 5 * (1 - rise);
       const r = .40 + 3.2 * pow(q + 1e-4, .76) + .09 * layer * min(1, q * 4) + .16 * lip * lip + .045 * fold * min(1, q * 5);
       return [r * sin(a), BIND[1] + 4.5 * q - .10 * lip * lip, r * cos(a)];
-    }, (u, s) => [0, 0, PAPER, -1, mix(.55, 1, min(1, s * 2.2)), layer]);
+    }, (u, s) => [0, 0, PAPER, 0, mix(.55, 1, min(1, s * 2.2)), layer]);
   }
   surface(200, 24, (u, s) => {
     const a = u * PI, fold = sin(a * 7) + .5 * sin(a * 12 + 1), r = (.38 + .66 * sin(PI / 2 * pow(max(s, 1e-4), .8))) * (1 + .10 * fold * (1 - .4 * s));
     return [r * sin(a), BIND[1] - 1.5 * s + .06 * fold * s, r * cos(a)];
-  }, (u, s) => [0, 0, PAPER, -1, mix(.6, 1, s), 0]);
+  }, (u, s) => [0, 0, PAPER, 0, mix(.6, 1, s), 0]);
 }
 
 /* Filler sprays: thin stems with little round blossoms */
@@ -251,12 +223,12 @@ function spray(k, n) {
   if (out[2] * rad > .1 || heads.some(h => hypot(h[0] - out[0] * rad, h[2] - out[2] * rad) < .52)) return;
   const top = [out[0] * rad, -.26 * rad * rad + mix(.95, 1.75, rnd()) - (out[2] > .3 ? .35 : 0), out[2] * rad], mid = [top[0] * .62, mix(BIND[1], top[1], .48), top[2] * .62];
   const path = t => [0, 1, 2].map(i => (1 - t) ** 2 * top[i] + 2 * t * (1 - t) * mid[i] + t * t * BIND[i]);
-  tube(path, () => .016, 5, 24, t => [0, 0, GREEN, -1, 1 - .6 * t, .9]);
+  tube(path, () => .016, 5, 24, t => [0, 0, GREEN, 0, 1 - .6 * t, .9]);
   const pale = rnd() < .7 ? 0 : 1;
   for (let j = 0; j < 9; j++) {
     const root = path(rnd() * .16), d = V.norm([gauss(), gauss() + .9, gauss()]), end = V.add(root, d, mix(.10, .36, rnd())), r = mix(.045, .075, rnd());
-    tube(t => V.add(root, V.add(end, root, -1), t), () => .009, 4, 2, () => [0, 0, GREEN, -1, .9, .9]);
-    surface(8, 6, (u, v) => V.add(end, [r * sin(PI * v) * cos(-u * PI), -r * cos(PI * v), r * sin(PI * v) * sin(-u * PI)]), () => [0, 0, BLOSSOM, -1, 1, pale]);
+    tube(t => V.add(root, V.add(end, root, -1), t), () => .009, 4, 2, () => [0, 0, GREEN, 0, .9, .9]);
+    surface(8, 6, (u, v) => V.add(end, [r * sin(PI * v) * cos(-u * PI), -r * cos(PI * v), r * sin(PI * v) * sin(-u * PI)]), () => [0, 0, BLOSSOM, 0, 1, pale]);
   }
 }
 
@@ -265,12 +237,12 @@ function fallingPetal(k) {
   const az = rnd() * 2 * PI, far = mix(2.9, 4.4, rnd()), size = mix(.2, .34, rnd()), start = k * .618 % 1, spin = rnd();
   const base = count;
   surface(6, 8, (u, v) => [size * .42 * pow(sin(PI * (.1 + .82 * v)), .7) * u, size * (.16 * u * u + .25 * (v - .5) ** 2), size * (v - .5)],
-    () => [start, spin, FALLING, -1, 1, rnd()]);
+    () => [start, spin, FALLING, 0, 1, rnd()]);
   for (let i = base; i < count; i++) { verts[i * 14 + 6] = far * cos(az); verts[i * 14 + 7] = far * sin(az); }
 }
 
 function ribbon() {
-  const info = shade => () => [0, 0, SILK, -1, shade, .5], fold = smoothCurve(64, 7);
+  const info = shade => () => [0, 0, SILK, 0, shade, .5], fold = smoothCurve(64, 7);
   surface(80, 12, (u, v) => { const a = -u * PI, y = v - .5, r = .60 + .05 * (2 * y) ** 2 + .008 * sin(9 * y + 3 * sin(a * 2));
     return V.add(BIND, [r * cos(a), y * .4, r * sin(a)]); }, info(.9));
   for (const s of [-1, 1]) {
@@ -288,7 +260,7 @@ const VS = `#version 300 es
 precision highp float; precision highp int;
 layout(location=0) in vec3 pos; layout(location=1) in vec3 nor; layout(location=2) in vec4 uvt; layout(location=3) in vec4 inf;
 uniform mat4 view, light; uniform float time;
-out vec3 P, N, L; out vec4 T; flat out float kind, layer; out float shade, tone;
+out vec3 P, N, L; out vec4 T; flat out float kind; out float shade, tone;
 void main(){
   vec3 p = pos; float s = pow(clamp((p.y + 3.) / 3., 0., 1.6), 2.);
   vec3 nn = nor; vec4 uvw = uvt;
@@ -300,20 +272,20 @@ void main(){
     p += vec3(uvt.x + .3 * sin(time * .5 + a), 3.6 - 9.6 * f, uvt.y); s = 0.; uvw = vec4(0., .7, 0., 0.);
   }
   p.xz += (inf.x > 2.5 && inf.x < 3.5 ? 0. : s) * .035 * vec2(sin(time * .8 + pos.x * .5), cos(time * .63 + pos.z * .5));
-  P = p; N = nn; T = uvw; kind = inf.x; layer = inf.y; shade = inf.z; tone = inf.w;
+  P = p; N = nn; T = uvw; kind = inf.x; shade = inf.z; tone = inf.w;
   vec4 l = light * vec4(p, 1.); L = l.xyz * .5 + .5;
   gl_Position = view * vec4(p, 1.);
 }`;
 const FS = `#version 300 es
-precision highp float; precision highp sampler2DArray; precision highp sampler2DShadow;
-in vec3 P, N, L; in vec4 T; flat in float kind, layer; in float shade, tone;
-uniform vec3 eye, sun, rim; uniform sampler2DArray letters; uniform sampler2D grain; uniform sampler2DShadow shadow;
+precision highp float; precision highp sampler2DShadow;
+in vec3 P, N, L; in vec4 T; flat in float kind; in float shade, tone;
+uniform vec3 eye, sun, rim; uniform sampler2D grain; uniform sampler2DShadow shadow;
 out vec4 color;
 void main(){
   vec3 E = normalize(eye - P), n = normalize(N);
   float side = dot(n, E) < 0. ? -1. : 1.;       // -1 is the outside of a petal
   vec4 g = texture(grain, kind < .5 ? vec2(T.x * .22 + tone * 7., T.y * .5 + tone * 3.) : vec2(T.x * .3 + tone, T.y * .4)) * 2. - 1.;
-  vec3 base; float gloss, thin; float ink = 0., glow = 0.;
+  vec3 base; float gloss, thin;
   if (kind < .5) {
     float v = T.y, edge = abs(T.x);
     base = mix(vec3(.30, .001, .008), vec3(.56, .004, .014), smoothstep(.05, .9, v));
@@ -321,13 +293,6 @@ void main(){
     base = mix(base, vec3(.60, .42, .08), .75 * smoothstep(.13, .0, v));
     base *= (1. + .17 * g.r) * mix(.88, 1.08, tone) * (1. - .16 * exp(-T.x * T.x * 220.) * (1. - v));
     gloss = .30; thin = .55;
-    if (side < 0. && layer > -.5) {
-      vec2 t = texture(letters, vec3(T.z, 1. - T.w, layer)).rg;
-      float in_ = step(0., min(min(T.z, 1. - T.z), min(T.w, 1. - T.w)));
-      float w = max(fwidth(t.r), .02);
-      float seen = smoothstep(.22, .38, abs(dot(n, E)));    // no slivers of words at the edges
-      ink = smoothstep(.5 - w, .5 + w, t.r) * in_ * seen; glow = t.g * in_ * seen;
-    }
   } else if (kind < 1.5) {
     base = mix(vec3(.030, .085, .030), vec3(.075, .165, .050), tone * .6 + .25 * g.g + .1);
     base *= 1. + .18 * sin(T.x * 34. + g.r); gloss = .22; thin = .3;
@@ -348,16 +313,13 @@ void main(){
   float spec = pow(max(dot(n, h), 0.), 38.) * gloss, fres = pow(1. - ndv, 4.);
   if (kind < .5) base *= mix(.30, 1., smoothstep(.04, .42, ndv));    // dark outline keeps flowers apart
   float sky = .5 + .5 * n.y;
-  vec3 face = mix(base, vec3(1., .84, .66), ink);
-  base = mix(base * (1. - .55 * glow), face, ink);
   vec3 c = base * (vec3(1., .93, .85) * 2.2 * diff * mix(.10, 1., lit)
          + vec3(1., .45, .3) * back * mix(.25, 1., lit)
          + mix(vec3(.10, .07, .09), vec3(.30, .30, .36), sky) + .30 * ndv * ndv) * shade;
   c += vec3(1., .9, .85) * spec * lit * shade;
   c += (base * .8 + .05) * fres * max(0., dot(n, rim) + .35) * 1.5 * shade;
-  c += vec3(1., .30, .14) * glow * (1. - ink) * .03 + face * ink * .22;
   c = c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14);
-  color = vec4(pow(clamp(c, 0., 1.), vec3(1. / 2.2)), .5 + .5 * ink);   // alpha: .5 solid, 1 lettering
+  color = vec4(pow(clamp(c, 0., 1.), vec3(1. / 2.2)), 1.);         // alpha 1 = something is here
 }`;
 /* Each cell takes the average colour under it and shows a slice of the running text */
 const TEXT = `#version 300 es
@@ -370,9 +332,7 @@ void main(){
   vec2 px = vec2(gl_FragCoord.x, high - gl_FragCoord.y), id = floor(px / cell), in_ = fract(px / cell);
   ivec2 c = ivec2(int(id.x), int(grid.y - 1. - id.y) * 2);
   vec4 a = .5 * (texelFetch(scene, c, 3) + texelFetch(scene, c + ivec2(0, 1), 3));
-  vec2 at = vec2(px.x / (cell.x * grid.x), 1. - px.y / (cell.y * grid.y));
-  float big = smoothstep(.70, .86, textureLod(scene, at, 0.).a);
-  float solid = min(1., a.a * 2.);
+  float solid = a.a;
   float row = mod(id.y * 7., ${ROWS}.), scale = cell.y / ${ROW_H}.;
   vec2 uv = vec2((px.x / scale + id.y * 613.) / ${ROW_W}., (row + in_.y) / ${ROWS}.);
   float word = textureGrad(words, uv, vec2(1. / scale / ${ROW_W}., 0.), vec2(0., 1. / scale / ${ROWS * ROW_H}.)).r;
@@ -384,8 +344,6 @@ void main(){
     for (int i = 0; i < 12; i++) { float q = float(i) * 2.4; around += clamp(here - dist(g + vec2(cos(q) * 1.8, sin(q)) * (1.5 + .45 * float(i))), 0., .8); }
     k *= (1. - .55 * smoothstep(.10, .40, here - front)) * (1. - .75 * smoothstep(.05, .6, around / 12.));
     o = k * (.60 + .62 * word) + word * .05 * k;
-    vec3 letter = vec3(1., .93, .82) * mix(.55, 1., smoothstep(.05, .6, max(k.r, k.g)));
-    o = mix(o, letter * (.90 + .1 * word), big);
   } else {
     vec2 star = floor(px / (cell.y * 2.)), f = fract(px / (cell.y * 2.)) - .5;
     float h = hash(star), tw = .5 + .5 * sin(time * (.4 + h * 40. - floor(h * 40.)) + h * 900.);
@@ -435,12 +393,6 @@ function start() {
   for (let i = 0; i < G * G; i++) for (let c = 0; c < 3; c++) rgba[i * 4 + c] = max(0, min(255, 128 + fields[c][i] * 50));
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, G, G, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba); gl.generateMipmap(gl.TEXTURE_2D); smooth(gl.TEXTURE_2D);
-
-  // Letters: one texture layer per language
-  const A = gl.TEXTURE_2D_ARRAY, n = LETTERS.length;
-  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(A, gl.createTexture());
-  gl.texStorage3D(A, 10, gl.RG8, S, S, n); smooth(A);
-  gl.texParameteri(A, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(A, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
   // Shadow map
   const M = 2048, shadow = gl.createTexture(), fb = gl.createFramebuffer(), D = gl.TEXTURE_2D;
@@ -523,7 +475,7 @@ function start() {
     gl.bindTexture(D, shadow); gl.useProgram(main.p);
     gl.uniformMatrix4fv(main.u('view'), false, view); gl.uniformMatrix4fv(main.u('light'), false, light);
     gl.uniform3fv(main.u('eye'), eye); gl.uniform3fv(main.u('sun'), sun); gl.uniform3fv(main.u('rim'), rim); gl.uniform1f(main.u('time'), clock);
-    gl.uniform1i(main.u('letters'), 0); gl.uniform1i(main.u('grain'), 1); gl.uniform1i(main.u('shadow'), 2);
+    gl.uniform1i(main.u('grain'), 1); gl.uniform1i(main.u('shadow'), 2);
     gl.drawElements(gl.TRIANGLES, total, gl.UNSIGNED_INT, 0);
 
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, multi); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, flat);
@@ -537,14 +489,7 @@ function start() {
     requestAnimationFrame(frame);
   }
 
-  let i = 0;                                          // two languages per step keeps the page responsive
-  (function write() {
-    if (i >= n) { gl.activeTexture(gl.TEXTURE0); gl.generateMipmap(A); msg.remove(); canvas.classList.add('on'); requestAnimationFrame(frame);
-      document.documentElement.dataset.ready = 1; return; }
-    const pair = letterLayers(LETTERS[i], LETTERS[i + 1]);
-    gl.activeTexture(gl.TEXTURE0); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    pair.forEach((d, j) => i + j < n && gl.texSubImage3D(A, 0, 0, 0, i + j, S, S, 1, gl.RG, gl.UNSIGNED_BYTE, d));
-    i += 2; msg.textContent = `Writing “I love you”… ${min(i, n)} of ${n}`; setTimeout(write);
-  })();
+  msg.remove(); canvas.classList.add('on'); requestAnimationFrame(frame);
+  document.documentElement.dataset.ready = 1;
 }
 setTimeout(start, 30);

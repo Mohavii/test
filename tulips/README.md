@@ -1,6 +1,6 @@
 # I love you, in tulips
 
-A paper-wrapped bouquet of 15 red tulips on black, drawn entirely from equations. Everything in it is painted with tiny text that says "I love you" in 57 languages, and the petals carry it in larger letters.
+A paper-wrapped bouquet of 15 red tulips on black, drawn entirely from equations. Everything in it is painted with tiny text that says "I love you" in 57 languages.
 
 **Live:** https://mohavii.github.io/test/tulips/
 
@@ -30,7 +30,7 @@ The look is inspired by `tulip_bouquet.py` from diamondart.dev; the code here is
 
 One hand-written radix-2 FFT in `tulips.js` does all the smoothing:
 
-- **Letters:** each outline is stored as low-passed Fourier coefficients, rebuilt with an inverse FFT, and the large ones are softened with a 2D FFT Gaussian filter. A wider filter makes the glow.
+- **Letters:** each outline is stored as low-passed Fourier coefficients and rebuilt with an inverse FFT.
 - **Petals, leaves and stems:** white noise is low-passed into gentle ruffles and bends.
 - **Petal grain:** 2D noise is filtered more along one axis than the other, so the streaks run up the petal.
 

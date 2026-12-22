@@ -20,64 +20,63 @@ F = {k: (T + v, 0) for k, v in dict(
 CJK = "/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc"
 F.update(ja=(CJK, 0), ko=(CJK, 1), zh=(CJK, 2))
 
-# The first entries land on the petals that face outward.
-P = [l.split("|") for l in """English|la|I/love/you
-French|la|Je/t’aime
-Japanese|ja|愛/してる
-Spanish|la|Te/amo
+P = [l.split("|") for l in """English|la|I love you
+French|la|Je t’aime
+Japanese|ja|愛 してる
+Spanish|la|Te amo
 Arabic|ar|أحبك
-Italian|la|Ti/amo
-Hindi|hi|मुझे/तुमसे/प्यार है
-German|la|Ich/liebe/dich
-Chinese|zh|我/爱你
-Russian|la|Я тебя/люблю
+Italian|la|Ti amo
+Hindi|hi|मुझे तुमसे प्यार है
+German|la|Ich liebe dich
+Chinese|zh|我 爱你
+Russian|la|Я тебя люблю
 Korean|ko|사랑해
-Portuguese|la|Eu te/amo
+Portuguese|la|Eu te amo
 Greek|la|Σ’αγαπώ
-Turkish|la|Seni/seviyorum
-Persian|ar|دوستت/دارم
-Swahili|la|Naku-/penda
-Thai|th|ฉัน/รักเธอ
-Hebrew|he|אני/אוהב/אותך
-Georgian|ka|მიყვარ-/ხარ
-Bengali|bn|আমি/তোমাকে/ভালোবাসি
-Dutch|la|Ik hou/van jou
-Vietnamese|la|Tôi/yêu bạn
-Tamil|ta|நான்/உன்னை/காதலி-/க்கிறேன்
-Swedish|la|Jag/älskar/dig
-Urdu|ur|مجھے تم سے/محبت ہے
-Polish|la|Kocham/cię
-Hawaiian|la|Aloha wau/iā ʻoe
-Ukrainian|la|Я тебе/кохаю
-Indonesian|la|Aku/cinta/kamu
-Telugu|te|నేను నిన్ను/ప్రేమిస్తు-/న్నాను
-Irish|la|Mo ghrá/thú
-Danish|la|Jeg/elsker/dig
-Romanian|la|Te/iubesc
-Armenian|hy|Ես քեզ/սիրում/եմ
-Filipino|la|Mahal/kita
-Czech|la|Miluji/tě
-Norwegian|la|Jeg/elsker/deg
-Hungarian|la|Szeret-/lek
-Zulu|la|Ngiya-/kuthanda
-Finnish|la|Minä/rakastan/sinua
-Croatian|la|Volim/te
-Welsh|la|Rwy’n dy/garu di
-Icelandic|la|Ég/elska/þig
-Bulgarian|la|Обичам/те
+Turkish|la|Seni seviyorum
+Persian|ar|دوستت دارم
+Swahili|la|Nakupenda
+Thai|th|ฉัน รักเธอ
+Hebrew|he|אני אוהב אותך
+Georgian|ka|მიყვარხარ
+Bengali|bn|আমি তোমাকে ভালোবাসি
+Dutch|la|Ik hou van jou
+Vietnamese|la|Tôi yêu bạn
+Tamil|ta|நான் உன்னை காதலிக்கிறேன்
+Swedish|la|Jag älskar dig
+Urdu|ur|مجھے تم سے محبت ہے
+Polish|la|Kocham cię
+Hawaiian|la|Aloha wau iā ʻoe
+Ukrainian|la|Я тебе кохаю
+Indonesian|la|Aku cinta kamu
+Telugu|te|నేను నిన్ను ప్రేమిస్తున్నాను
+Irish|la|Mo ghrá thú
+Danish|la|Jeg elsker dig
+Romanian|la|Te iubesc
+Armenian|hy|Ես քեզ սիրում եմ
+Filipino|la|Mahal kita
+Czech|la|Miluji tě
+Norwegian|la|Jeg elsker deg
+Hungarian|la|Szeretlek
+Zulu|la|Ngiyakuthanda
+Finnish|la|Minä rakastan sinua
+Croatian|la|Volim te
+Welsh|la|Rwy’n dy garu di
+Icelandic|la|Ég elska þig
+Bulgarian|la|Обичам те
 Catalan|la|T’estimo
-Afrikaans|la|Ek is lief/vir jou
-Latvian|la|Es tevi/mīlu
-Albanian|la|Të/dua
-Serbian|la|Волим/те
-Basque|la|Maite/zaitut
-Lithuanian|la|Aš tave/myliu
-Slovak|la|Ľúbim/ťa
-Estonian|la|Ma armastan/sind
+Afrikaans|la|Ek is lief vir jou
+Latvian|la|Es tevi mīlu
+Albanian|la|Të dua
+Serbian|la|Волим те
+Basque|la|Maite zaitut
+Lithuanian|la|Aš tave myliu
+Slovak|la|Ľúbim ťa
+Estonian|la|Ma armastan sind
 Maltese|la|Inħobbok
-Slovenian|la|Ljubim/te
-Esperanto|la|Mi amas/vin
-Latin|la|Te/amo""".split("\n")]
+Slovenian|la|Ljubim te
+Esperanto|la|Mi amas vin
+Latin|la|Te amo""".split("\n")]
 
 cache = {}
 def font(key):
@@ -111,7 +110,7 @@ def curves(gs, name):
     return out
 
 N = 512
-def series(z, top=120, tol=.007):
+def series(z, top=20, tol=.02):
     """Resample by arc length, FFT, keep the fewest harmonics that stay faithful."""
     z = np.append(z, z[0]); d = np.r_[0, np.cumsum(abs(np.diff(z)))]
     t = np.arange(N)/N*d[-1]; r = np.interp(t, d, z.real) + 1j*np.interp(t, d, z.imag)
@@ -122,31 +121,18 @@ def series(z, top=120, tol=.007):
     c = c*w
     return [v for j in range(-K, K+1) for v in (round(c[j].real*2e4), round(c[j].imag*2e4))]
 
-def layout(f, text):
-    gs, order, hf, upm = font(f); rows = []
-    lead = {"ur": 1.75, "ar": 1.25, "hi": 1.3, "bn": 1.25, "ta": 1.25, "te": 1.45, "th": 1.45}.get(f, 1.02)
-    for n, line in enumerate(text.split("/")):
-        b = hb.Buffer(); b.add_str(line); b.guess_segment_properties(); hb.shape(hf, b)
-        x, cs = 0, []
-        for g, p in zip(b.glyph_infos, b.glyph_positions):
-            assert g.codepoint, f"missing glyph in {text}"
-            cs += [(c + x + p.x_offset + 1j*p.y_offset)/upm for c in curves(gs, order[g.codepoint])]
-            x += p.x_advance
-        lo = min(c.real.min() for c in cs); hi = max(c.real.max() for c in cs)
-        rows += [c - (lo+hi)/2 - 1j*n*lead for c in cs]
-    a = np.concatenate(rows)
-    return rows, a
-
 out = []
 for name, f, text in P:
-    rows, a = layout(f, text); mid = complex((a.real.min()+a.real.max())/2, (a.imag.min()+a.imag.max())/2)
-    # Fit inside an ellipse-ish area of the petal
-    size = min(.70/np.ptp(a.real), .70/np.ptp(a.imag), .36)
-    plain = text.replace("-/", "").replace("/", " ")
-    line, b = layout(f, plain)                      # one-line version for the tiny running text
-    out.append([name, plain, round(size, 4), [series(c-mid) for c in rows],
-                [round(v, 3) for v in (b.real.min(), b.real.max(), b.imag.min(), b.imag.max())],
-                [series(c, 20, .02) for c in line]])
-print("// Generated by tools/bake_letters.py: [language, phrase, scale, curves, one-line bounds, one-line curves]; a curve is [Re c(-K), Im c(-K), ..., Re c(K), Im c(K)] * 20000")
+    gs, order, hf, upm = font(f)
+    b = hb.Buffer(); b.add_str(text); b.guess_segment_properties(); hb.shape(hf, b)
+    x, cs = 0, []
+    for g, p in zip(b.glyph_infos, b.glyph_positions):
+        assert g.codepoint, f"missing glyph in {name}"
+        cs += [(c + x + p.x_offset + 1j*p.y_offset)/upm for c in curves(gs, order[g.codepoint])]
+        x += p.x_advance
+    a = np.concatenate(cs)
+    box = [round(float(v), 3) for v in (a.real.min(), a.real.max(), a.imag.min(), a.imag.max())]
+    out.append([name, text, box, [series(c) for c in cs]])
+print("// Generated by tools/bake_letters.py: [language, phrase, [left, right, bottom, top], curves]; a curve is [Re c(-K), Im c(-K), ..., Re c(K), Im c(K)] * 20000")
 print("const LETTERS=" + json.dumps(out, ensure_ascii=False, separators=(",", ":")) + ";")
 print(len(out), "phrases", sum(len(o[3]) for o in out), "curves", file=sys.stderr)
