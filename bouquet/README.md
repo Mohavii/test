@@ -26,7 +26,17 @@ The scene is drawn off-screen, then split into small cells. Each cell takes the 
 
 ## The intro
 
-Every point also stores its position in the closed bud. The page blends from bud to flower while the stems grow, the paper folds round, and the bow springs out.
+Every point also stores its position in the closed bud. The page blends from bud to flower while the stems grow, the paper folds round, and a ribbon ties itself into a bow.
+
+The bow is one ribbon, simulated as cloth. Its shape is a heading that turns with arc length `s`:
+
+- **Wrap:** the heading turns by `s / r`, a circle round the paper.
+- **Loop:** the heading is `c(-d + (pi + 2d) S(q))`, where `S` is a smoothstep. As `c` goes from 0 to 1, a straight end curls into a closed teardrop. `d` is found by bisection so that the loop closes.
+- **Tail:** the heading falls towards gravity.
+
+That moving shape pulls on a grid of points that move by Verlet integration. Distance constraints keep the weave from stretching, which gives the swing and flutter.
+
+The glowing dust is about 5,000 points. Each one is a formula of its random seed and the time: a double helix round the stems, a puff from each lily, a ring that follows the ribbon, and a burst when the knot tightens.
 
 The look is inspired by `tulip_bouquet.py` from diamondart.dev; the code here is written from scratch.
 

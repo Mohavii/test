@@ -128,7 +128,7 @@ function surface(nu, nv, f, info, closed = f) {  // closed(u, v): where the poin
     const a = base + j * (nu + 1) + i, b = a + nu + 1; index.push(a, a + 1, b, b, a + 1, b + 1);
   }
 }
-const heads = [];                               // where the lilies sit, so fillers can avoid them
+const hearts = [], heads = [];                               // where the lilies sit, so fillers can avoid them
 const LILY = 0, GREEN = 1, SILK = 2, PAPER = 3, BLOSSOM = 4, FALLING = 5;
 const FLOWERS = 9, GOLDEN = PI * (3 - sqrt(5));
 const BIND = [0, -3.15, 0];
@@ -195,6 +195,7 @@ function flower(k) {
   const place = (x, y, z) => [0, 1, 2].map(i => at[i] + X[i] * x + Y[i] * y + Z[i] * z);
   const size = mix(1.18, 1.30, rnd()), tone = rnd();
 
+  hearts.push(...place(0, .35 * size, 0));
   lily(place, size, tone);
 
   /* Stem: a Bezier curve through the ribbon, swept by a circle */
@@ -268,18 +269,98 @@ function fallingPetal(k) {
   for (let i = base; i < count; i++) { verts[i * FLOATS + 6] = far * cos(az); verts[i * FLOATS + 7] = far * sin(az); }
 }
 
-function ribbon() {
-  const info = shade => () => [0, 0, SILK, 0, shade, .5], fold = smoothCurve(64, 7);
-  surface(80, 12, (u, v) => { const a = -u * PI, y = v - .5, r = .60 + .05 * (2 * y) ** 2 + .008 * sin(9 * y + 3 * sin(a * 2));
-    return V.add(BIND, [r * cos(a), y * .4, r * sin(a)]); }, info(.9));
-  for (const s of [-1, 1]) {
-    surface(10, 60, (u, t) => {                  // loops: x = sin(pi t), z = sin(2 pi t)
-      const b = sin(PI * t);
-      return V.add(BIND, [s * 1.35 * b, u * (.08 + .24 * b) + .42 * b * b - .05, .86 + .2 * sin(2 * PI * t) - .1 * b + .02 * fold(t + u * .05)]);
-    }, info(1));
-    surface(10, 60, (u, t) => V.add(BIND, [s * (.05 + .75 * t + .07 * sin(4 * t)) + u * (.08 + .1 * t), -1.7 * t - .1 * u * s * t, .86 + .3 * sin(PI * min(1, t * 1.2) / 2) + .09 * sin(5.5 * t + s) + .02 * u]), info(1));
+/* The knot. The ribbon itself is the simulated cloth below. */
+function knot() {
+  surface(28, 18, (u, v) => { const a = -u * PI, m = pow(sin(PI * v), .45), f = 1 + .07 * sin(5 * a + 2 * v);
+    return V.add(BIND, [.155 * m * cos(a) * f, .20 * cos(PI * v), .99 + .10 * m * sin(a) * f]); }, () => [0, 0, SILK, 0, 1, .5]);
+}
+
+/* ---------- Cloth ribbon ----------
+   One ribbon, two halves, starting behind the neck. Its shape is a heading that turns with
+   arc length s, summed up point by point, so its length never changes while it is being tied:
+     wrap  heading turns by s / r            a circle round the paper
+     loop  phi(q) = c (-d + (pi + 2d) S(q))  c: 0 -> 1 curls a straight end into a closed teardrop
+     tail  falls towards gravity
+   That moving shape pulls on a cloth (Verlet steps + distance constraints), which adds
+   the swing, the lag and the flutter. */
+const step = (a, b, x) => { x = max(0, min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+const RN = 100, RM = 7, WRAP = 2.02, LOOP = 3.25, TAIL = 1.75, NECK = .70, TILT = .95;
+const TURN = q => step(.20, .80, q);
+const DIP = (() => {                             // the d that closes the teardrop, by bisection
+  let a = .1, b = 1.4;
+  for (let n = 0; n < 40; n++) { const d = (a + b) / 2; let y = 0;
+    for (let i = 0; i < 200; i++) y += sin(-d + (PI + 2 * d) * TURN((i + .5) / 200)); y > 0 ? a = d : b = d; }
+  return a; })();
+
+function ribbonShape(sg, t, clock, out) {
+  const seen = step(2.7, 4.0, t), wrap = step(3.7, 5.0, t), curl = step(5.0, 7.0, t), fall = step(5.8, 7.3, t), pull = step(6.8, 7.5, t);
+  const total = WRAP + LOOP + TAIL, ds = total / (RN - 1), o = -sg, p = [0, 0, -NECK];
+  let a = 0, last = [o, 0, 0];
+  for (let i = 0; i < RN; i++) {
+    const s = i * ds; let d, w, half = .17;
+    if (s < WRAP) {
+      a += ds * mix(.40, PI / WRAP, wrap); d = [sg * cos(a), 0, sin(a)]; w = [0, 1, 0];
+      if (s > WRAP * .7) d[2] += .39 / (WRAP * .3) * wrap; // climb over to the front of the knot
+      half = mix(.17, mix(.17, .10, step(WRAP * .8, WRAP, s)), curl);
+    } else if (s < WRAP + LOOP) {
+      const q = (s - WRAP) / LOOP, f = curl * (-DIP + (PI + 2 * DIP) * TURN(q)), droop = (1 - curl) * min(1, q * 1.6) * .9;
+      a += ds * mix(.40, 0, wrap);
+      const h = [sg * cos(a), 0, sin(a)], c = [o * cos(f), sin(f) * sin(TILT) - droop, sin(f) * cos(TILT) + droop * .3];
+      d = V.norm([0, 1, 2].map(n => mix(h[n], c[n], wrap)));
+      w = V.norm([0, mix(1, cos(TILT), curl), -sin(TILT) * curl]);
+      half = mix(.17, .075 + .20 * pow(sin(PI * q), .8), curl); last = d;
+    } else {
+      const q = (s - WRAP - LOOP) / TAIL, k = fall * step(-.05, .16, q), wave = .22 * sin(5.5 * q + sg);
+      a += ds * mix(.40, 0, wrap);
+      const h = wrap < 1 ? V.norm([0, 1, 2].map(n => mix([sg * cos(a), 0, sin(a)][n], last[n], wrap))) : last;
+      d = V.norm([0, 1, 2].map(n => mix(h[n], [o * .42 + wave, -.9, .16][n], k)));
+      w = V.norm([k * -o, 1 - k * .75, 0]); half = mix(.17, .08 + .12 * step(0, .5, q), curl);
+    }
+    const dot = V.dot(w, d); w = V.norm(V.add(w, d, -dot));
+    for (let n = 0; n < 3; n++) p[n] += d[n] * ds * seen;
+    const free = min(1, s / 1.4), loose = 1 - pull, tail = max(0, s - WRAP - LOOP) / TAIL;
+    const ripple = .16 * seen * free * loose * sin(2.6 * s - 6 * t) , idle = .035 * tail * tail;
+    const x = p[0] + idle * 1.4 * sin(clock * 1.3 + 3 * tail + sg), y = p[1] + ripple * (1 - .7 * curl), z = p[2] + .02 * sg * wrap + idle * sin(clock * 1.7 + 4 * tail);
+    const roll = .55 * free * loose * sin(1.9 * s - 4 * t + sg);
+    for (let j = 0; j < RM; j++) {
+      const v = (j / (RM - 1) * 2 - 1) * half * min(1, seen * 3), cup = .035 * (1 - (j / (RM - 1) * 2 - 1) ** 2) * sin(7 * s + sg), b = (i * RM + j) * 3;
+      const side = V.cross(w, d);
+      for (let n = 0; n < 3; n++) out[b + n] = [x, y, z][n] + BIND[n] + w[n] * v * cos(roll) + side[n] * (v * sin(roll) + cup);
+    }
   }
-  surface(24, 16, (u, v) => V.add(BIND, [.17 * pow(sin(PI * v), .5) * cos(-u * PI), .20 * cos(PI * v), .92 + .11 * sin(PI * v) * sin(-u * PI)]), info(1));
+}
+class Ribbon {
+  constructor() {
+    const n = RN * RM * 3;
+    this.halves = [-1, 1].map(sg => ({sg, x: new Float64Array(n), old: new Float64Array(n), to: new Float64Array(n)}));
+    this.mesh = new Float32Array(RN * RM * 2 * 6); this.index = [];
+    for (let h = 0; h < 2; h++) for (let i = 0; i < RN - 1; i++) for (let j = 0; j < RM - 1; j++) {
+      const a = h * RN * RM + i * RM + j, b = a + RM; this.index.push(a, b, a + 1, a + 1, b, b + 1); }
+    this.reset(0);
+  }
+  reset(t) { for (const h of this.halves) { ribbonShape(h.sg, t, 0, h.x); h.old.set(h.x); } this.t = t; this.build(); }
+  tick(t, clock) {
+    const hold = mix(.10, .16, step(5, 7.4, t));
+    for (const {sg, x, old, to} of this.halves) {
+      ribbonShape(sg, t, clock, to);
+      for (let i = 0; i < x.length; i++) { const was = x[i]; x[i] += (x[i] - old[i]) * .80 + hold * (to[i] - x[i]); old[i] = was; }
+      const link = (a, b) => {                   // keep neighbours at their woven distance
+        const X = x[b] - x[a], Y = x[b + 1] - x[a + 1], Z = x[b + 2] - x[a + 2], rest = hypot(to[b] - to[a], to[b + 1] - to[a + 1], to[b + 2] - to[a + 2]);
+        const len = hypot(X, Y, Z) || 1e-6, g = (len - rest) / len * .5;
+        x[a] += X * g; x[a + 1] += Y * g; x[a + 2] += Z * g; x[b] -= X * g; x[b + 1] -= Y * g; x[b + 2] -= Z * g; };
+      for (let n = 0; n < 3; n++) {
+        for (let i = 0; i < RN; i++) for (let j = 0; j < RM; j++) { const a = (i * RM + j) * 3; if (j < RM - 1) link(a, a + 3); if (i < RN - 1) link(a, a + RM * 3); }
+        for (let i = 0; i < RM * 3; i++) x[i] = to[i];                    // held behind the neck
+      }
+    }
+    this.t = t;
+  }
+  build() {
+    this.halves.forEach(({x}, h) => { for (let i = 0; i < RN; i++) for (let j = 0; j < RM; j++) {
+      const at = (a, b) => (max(0, min(RN - 1, a)) * RM + max(0, min(RM - 1, b))) * 3, a = at(i + 1, j), b = at(i - 1, j), c = at(i, j + 1), d = at(i, j - 1), k = at(i, j);
+      const n = V.norm(V.cross([x[a] - x[b], x[a + 1] - x[b + 1], x[a + 2] - x[b + 2]], [x[c] - x[d], x[c + 1] - x[d + 1], x[c + 2] - x[d + 2]]));
+      this.mesh.set([x[k], x[k + 1], x[k + 2], ...n], (h * RN * RM + i * RM + j) * 6); } });
+  }
 }
 
 /* ---------- 4. Drawing ---------- */
@@ -299,9 +380,9 @@ void main(){
     float w = smoothstep(0., 1., (grown - 1.7) / 2.1), a = atan(p.x, p.z), b = (a < 0. ? -1. : 1.) * (3.14159 - (3.14159 - abs(a)) * w), t = b - a;
     p = vec3(sin(b) * length(pos.xz) * mix(.7, 1., w), knot.y + (p.y - knot.y) * w, cos(b) * length(pos.xz) * mix(.7, 1., w));
     nn = vec3(nn.x * cos(t) + nn.z * sin(t), nn.y, nn.z * cos(t) - nn.x * sin(t));
-  } else if (inf.x < 2.5) {
-    float x = clamp((grown - 3.5) / .9, 0., 1.) - 1.; p = knot + (p - knot) * (1. + 2.7 * x * x * x + 1.7 * x * x);
-  } else p *= smoothstep(4.4, 5.6, grown);
+  } else if (inf.x < 2.5) {                       // the knot tightens; the cloth (ring 1) is already in place
+    if (inf.y < .5) { vec3 c = vec3(0., -3.15, .99); float x = clamp((grown - 6.6) / .8, 0., 1.) - 1.; p = c + (p - c) * (1. + 2.7 * x * x * x + 1.7 * x * x); }
+  } else p *= smoothstep(7.2, 8.8, grown);
   float s = pow(clamp((p.y + 3.) / 3., 0., 1.6), 2.);
   vec4 uvw = uvt;
   if (inf.x > 4.5) {                             // Rodrigues rotation while drifting down
@@ -338,7 +419,7 @@ void main(){
   } else if (kind < 1.5) {
     base = mix(vec3(.030, .085, .030), vec3(.075, .165, .050), tone * .6 + .25 * g.g + .1);
     base *= 1. + .18 * sin(T.x * 34. + g.r); gloss = .22; thin = .3;
-  } else if (kind < 2.5) { base = vec3(.62, .012, .035); gloss = .45; thin = .2; }
+  } else if (kind < 2.5) { base = vec3(.62, .012, .035); gloss = .8; thin = .2; }
   else if (kind < 3.5) { base = mix(vec3(.50, .33, .21), vec3(.60, .42, .29), tone); gloss = .04; thin = .25; }
   else if (kind < 4.5) { 
     base = ring < .5 ? mix(vec3(.80, .74, .60), vec3(.75, .30, .34), tone) : ring < 1.5 ? vec3(.42, .085, .015) : ring < 2.5 ? vec3(.55, .62, .30)
@@ -383,7 +464,7 @@ void main(){
 /* Running text over the cells; a line of text is two cells tall, so letters are large and shapes stay fine */
 const TEXT = `#version 300 es
 precision highp float;
-uniform sampler2D cells, words; uniform vec2 cell, grid; uniform float time, high;
+uniform sampler2D cells, words; uniform vec2 cell, grid; uniform float time, high, sweep;
 out vec4 color;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void main(){
@@ -393,13 +474,66 @@ void main(){
   vec2 uv = vec2((px.x / scale + line * 613.) / ${ROW_W}., (row + fract(px.y / tall)) / ${ROWS}.);
   float word = textureGrad(words, uv, vec2(1. / scale / ${ROW_W}., 0.), vec2(0., 1. / scale / ${ROWS * ROW_H}.)).r;
   vec3 o = vec3(0.);
-  if (k.a > .5) o = k.rgb * (.54 + .84 * word) + word * .03;
+  if (k.a > .5) {
+    float d = (px.x + px.y * .6) / (cell.x * grid.x) - sweep;      // one pass of light when the bow is done
+    o = k.rgb * (.54 + .84 * word) * (1. + .5 * exp(-d * d * 90.)) + word * .03;
+  }
   else {
     vec2 star = floor(px / (cell.y * 2.5)), f = fract(px / (cell.y * 2.5)) - .5;
     float h = hash(star), tw = .5 + .5 * sin(time * (.4 + h * 40. - floor(h * 40.)) + h * 900.);
     if (h > .986) o = vec3(1., .72, .42) * tw * .55 * max(step(abs(f.x), .05) * step(abs(f.y), .2), step(abs(f.y), .05) * step(abs(f.x), .2));
   }
   color = vec4(o, 1.);
+}`;
+/* Light: glowing dust drawn over the text. Each particle is a formula of its seed and the intro clock. */
+const SPARK_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 seed; layout(location=1) in float kind;
+uniform mat4 view; uniform float grown, time, size; uniform vec3 hearts[${FLOWERS}]; uniform sampler2D deep;
+out vec4 tint; flat out float star;
+void main(){
+  vec3 p; float life = 0., big = 1.; vec4 s = seed; const vec3 knot = vec3(0., -3.15, 0.);
+  vec3 dir = normalize(vec3(sin(s.x * 6.283) * sqrt(1. - pow(s.y * 2. - 1., 2.)), s.y * 2. - 1., cos(s.x * 6.283) * sqrt(1. - pow(s.y * 2. - 1., 2.))));
+  if (kind < .5) {                               // fireflies that never leave
+    float a = s.x * 6.283 + time * (.05 + .08 * s.y), r = 1.6 + 2.6 * s.z;
+    p = vec3(r * cos(a), -4.4 + 7.2 * s.w + .35 * sin(time * .5 + s.y * 40.), r * sin(a));
+    life = pow(.5 + .5 * sin(time * (.7 + s.y) + s.z * 50.), 3.) * smoothstep(7.2, 9.5, grown);
+  } else if (kind < 1.5) {                       // a double helix that lifts the stems
+    float age = (grown - s.x * 3.) / (1.8 + 1.4 * s.y), arm = step(.5, s.z) * 3.1416;
+    float y = age * age * .25 + age * .75, a = arm + y * 7.5 + s.x * 3. + (s.w - .5) * .7;
+    float r = .35 + 2.3 * pow(y, .8) + (fract(s.z * 7.) - .5) * .35;
+    p = vec3(r * cos(a), -4.7 + 6.6 * y + (s.w - .5) * .4, r * sin(a));
+    life = step(0., age) * smoothstep(0., .12, age) * smoothstep(1., .55, age);
+  } else if (kind < 2.5) {                       // pollen thrown out as each lily opens
+    int k = int(s.w * ${FLOWERS}.); float age = grown - (2.1 + float(k) * .165) - s.z * .5, out_ = 1. - exp(-2.2 * max(age, 0.));
+    p = hearts[k] + dir * out_ * (.5 + 1.5 * fract(s.z * 13.)) + vec3(.08 * sin(age * 4. + s.x * 20.), .35 * out_ - .16 * age * age, .08 * cos(age * 3. + s.y * 20.));
+    life = step(0., age) * smoothstep(2.6, .5, age);
+  } else if (kind < 3.5) {                       // glitter that travels with the ribbon round the neck
+    float t = 2.8 + s.x * 4.2, age = grown - t, a = s.y * 6.283 + t * 2.5, r = mix(2.5, .8, smoothstep(3.7, 5., t));
+    p = knot + vec3(r * cos(a), (s.z - .5) * .5 - .22 * age * age, r * sin(a)) + dir * .35 * age;
+    life = step(0., age) * smoothstep(1.5, .1, age);
+  } else {                                       // the burst when the bow is pulled tight
+    float age = grown - 7.05 - s.z * .15, out_ = 1. - exp(-2.6 * max(age, 0.)); vec3 d = normalize(dir + vec3(0., .25, .5));
+    p = knot + vec3(0., 0., 1.) + d * out_ * (.5 + 3.4 * s.w) - vec3(0., .20 * age * age, 0.);
+    life = step(0., age) * smoothstep(2.8, .3, age) * mix(.12, 1., smoothstep(0., .45, age)); big = 1.25;
+  }
+  gl_Position = view * vec4(p, 1.);
+  vec3 q = gl_Position.xyz / gl_Position.w * .5 + .5;
+  if (q.z > textureLod(deep, q.xy, 0.).r + .0008) life *= .0;      // hidden behind the flowers
+  float pick = fract(s.x * 17. + s.y * 31.), twinkle = .65 + .35 * sin(time * 9. + s.z * 90.);
+  star = step(.86, fract(s.z * 23.));
+  vec3 c = pick < .45 ? vec3(1., .72, .36) : pick < .8 ? vec3(1., .46, .58) : vec3(1., .92, .84);
+  tint = vec4(c * life * twinkle, 1.);
+  gl_PointSize = size * big * (.5 + .9 * fract(s.w * 11.)) * (1. + 1.6 * star) * (.5 + .5 * life) / gl_Position.w;
+  if (life < .01) gl_Position = vec4(2., 2., 2., 1.);
+}`;
+const SPARK_FS = `#version 300 es
+precision highp float; in vec4 tint; flat in float star; out vec4 color;
+void main(){
+  vec2 p = gl_PointCoord * 2. - 1.; float d = length(p), fall = max(0., 1. - d);
+  float g = .85 * exp(-d * d * 28.) + .30 * fall * fall * fall;
+  if (star > .5) g += .7 * fall * (exp(-abs(p.x) * 26.) + exp(-abs(p.y) * 26.)) * fall;
+  color = vec4(tint.rgb * g, 0.);
 }`;
 const QUAD = `#version 300 es
 void main(){ gl_Position = vec4(vec2(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1.), 0., 1.); }`;
@@ -421,7 +555,7 @@ function start() {
   for (let k = 0; k < 90; k++) { delay = 1 + k * .012; spray(k, 90); }
   for (let k = 0; k < 4; k++) { delay = .7 + k * .15; bud(k); }
   delay = 0;
-  paper(); ribbon();
+  paper(); knot();
   for (let k = 0; k < 34; k++) fallingPetal(k);
 
   const program = (vs, fs) => { const p = gl.createProgram();
@@ -429,12 +563,26 @@ function start() {
       gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(h)); gl.attachShader(p, h); }
     gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
     const at = {}; return {p, u: n => n in at ? at[n] : at[n] = gl.getUniformLocation(p, n)}; };
-  const main = program(VS, FS), dark = program(VS, DEPTH), shade = program(QUAD, CELL), type = program(QUAD, TEXT);
+  const main = program(VS, FS), dark = program(VS, DEPTH), shade = program(QUAD, CELL), type = program(QUAD, TEXT), spark = program(SPARK_VS, SPARK_FS);
 
+  const solid = gl.createVertexArray(); gl.bindVertexArray(solid);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
   [[3, 0], [3, 12], [4, 24], [4, 40], [4, 56]].forEach(([n, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, FLOATS * 4, o); });
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(index), gl.STATIC_DRAW);
   const total = index.length; verts.length = index.length = 0;
+
+  const ribbon = new Ribbon(), silk = gl.createVertexArray(), silkBuffer = gl.createBuffer();
+  gl.bindVertexArray(silk); gl.bindBuffer(gl.ARRAY_BUFFER, silkBuffer); gl.bufferData(gl.ARRAY_BUFFER, ribbon.mesh, gl.DYNAMIC_DRAW);
+  for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12); }
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(ribbon.index), gl.STATIC_DRAW);
+  gl.vertexAttrib4f(2, 0, 0, 0, 0); gl.vertexAttrib4f(3, SILK, 1, 1, .5); gl.vertexAttrib4f(4, 0, 0, 0, 0);
+  const drawAll = () => { gl.bindVertexArray(solid); gl.drawElements(gl.TRIANGLES, total, gl.UNSIGNED_INT, 0);
+    gl.bindVertexArray(silk); gl.drawElements(gl.TRIANGLES, ribbon.index.length, gl.UNSIGNED_SHORT, 0); };
+
+  const COUNTS = [160, 1800, 1700, 800, 900], dust = [], sparks = gl.createVertexArray();
+  COUNTS.forEach((c, kind) => { for (let i = 0; i < c; i++) dust.push(rnd(), rnd(), rnd(), rnd(), kind); });
+  gl.bindVertexArray(sparks); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(dust), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 20, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 20, 16);
 
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
   const smooth = t => { gl.texParameteri(t, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(t, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -495,7 +643,11 @@ function start() {
   let yaw = +(q.get('yaw') || 0), pitch = +(q.get('pitch') || .26), zoom = +(q.get('zoom') || 1), swing = 0, last = 0;
   const frozen = still || q.has('still');
   let grown = q.has('t') ? +q.get('t') : frozen ? 99 : 0, slow = 0, frames = 0;   // ?t=2 freezes the intro at 2 s
-  const replay = () => { if (!q.has('t')) grown = 0; };
+  const replay = () => { if (!q.has('t')) { grown = 0; ribbon.reset(0); } };
+  let owed = 0;
+  if (frozen && !q.has('t')) { ribbon.reset(99); for (let i = 0; i < 200; i++) ribbon.tick(99, 0); }
+  else if (q.has('t')) for (let t = 0; t < grown; t += 1 / 60) ribbon.tick(t, t);
+  ribbon.build();
   canvas.ondblclick = replay;
   const fingers = new Map(); let gap = 0;
   const clampView = () => { pitch = max(-.35, min(1.35, pitch)); zoom = max(.6, min(3.2, zoom)); };
@@ -517,13 +669,17 @@ function start() {
     // Slow graphics card: drop anti-aliasing first, then render fewer screen pixels
     if (frames++ > 20) { slow += min(.1, dt); if (frames > 80) { if (slow / 60 > 1 / 38 && low < 2) { low++; canvas.width = 0; } frames = 21; slow = 0; } }
     const arrive = pow(1 - min(1, grown / 4.4), 3);     // the camera swings in while the bouquet forms
-    if (!frozen && !fingers.size && grown > 5) swing += dt;          // sways left and right so the wrap stays in front
+    if (!frozen && !fingers.size && grown > 8.4) swing += dt;          // sways left and right so the wrap stays in front
     const turn = yaw + .55 * sin(swing * .28) - 1.1 * arrive;
     const dpr = min(devicePixelRatio || 1, low > 1 ? 1 : 2), w = max(1, innerWidth * dpr | 0), h = max(1, innerHeight * dpr | 0);
     if (canvas.width != w || canvas.height != h) resize(w, h, dpr);
+    // The cloth runs in fixed 1/60 s steps, whatever the screen's refresh rate
+    if (!q.has('t') && !frozen) for (owed = min(owed + dt, .1); owed > 0; owed -= 1 / 60) ribbon.tick(min(grown, 99), t);
+    if (!frozen || frames < 4) { ribbon.build(); gl.bindVertexArray(silk); gl.bindBuffer(gl.ARRAY_BUFFER, silkBuffer); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ribbon.mesh); }
+    const close = step(4.2, 5.3, grown) * (1 - step(7.7, 9.4, grown));     // lean in while the bow is tied
     const aspect = cols * cw / (rows * ch), fov = .5, focal = 1 / Math.tan(fov / 2);
-    const dist = max(3.72, 3.35 / aspect) * focal / zoom * (1 - .18 * arrive) + 1.2;
-    const mid = [0, mix(-1.32, -.1, min(1, max(0, (zoom - 1) / 1.2))), 0];
+    const dist = max(3.72, 3.35 / aspect) * focal / zoom * (1 - .18 * arrive) * (1 - .30 * close) + 1.2;
+    const mid = [0, -.95 * close + mix(-1.32, -.1, min(1, max(0, (zoom - 1) / 1.2))), 0];
     const dir = (y, p) => [sin(y) * cos(p), sin(p), cos(y) * cos(p)];
     const eye = V.add(mid, dir(-turn, pitch), dist), sun = dir(-turn - .62, .80), rim = dir(-turn + 2.5, .5);
     const near = max(.3, dist - 5.5), far = dist + 6;
@@ -534,14 +690,14 @@ function start() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, M, M); gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.useProgram(dark.p); gl.uniformMatrix4fv(dark.u('view'), false, light); gl.uniform1f(dark.u('time'), clock); gl.uniform1f(dark.u('grown'), grown);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(D, null);
-    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2); gl.drawElements(gl.TRIANGLES, total, gl.UNSIGNED_INT, 0); gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2); drawAll(); gl.disable(gl.POLYGON_OFFSET_FILL);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, multi); gl.viewport(0, 0, cols * 4, rows * 8); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.bindTexture(D, shadow); gl.useProgram(main.p);
     gl.uniformMatrix4fv(main.u('view'), false, view); gl.uniformMatrix4fv(main.u('light'), false, light);
     gl.uniform3fv(main.u('eye'), eye); gl.uniform3fv(main.u('sun'), sun); gl.uniform3fv(main.u('rim'), rim); gl.uniform1f(main.u('time'), clock); gl.uniform1f(main.u('grown'), grown);
     gl.uniform1i(main.u('grain'), 1); gl.uniform1i(main.u('shadow'), 2);
-    gl.drawElements(gl.TRIANGLES, total, gl.UNSIGNED_INT, 0);
+    drawAll();
 
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, multi); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, flat);
     gl.blitFramebuffer(0, 0, cols * 4, rows * 8, 0, 0, cols * 4, rows * 8, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
@@ -554,7 +710,14 @@ function start() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.useProgram(type.p);
     gl.uniform1i(type.u('cells'), 6); gl.uniform1i(type.u('words'), 3);
     gl.uniform2f(type.u('cell'), cw, ch); gl.uniform2f(type.u('grid'), cols, rows); gl.uniform1f(type.u('time'), clock); gl.uniform1f(type.u('high'), h);
-    gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.DEPTH_TEST);
+    gl.uniform1f(type.u('sweep'), -.4 + 2.4 * max(0, min(1, (grown - 7.5) / 1.6)));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    gl.bindVertexArray(sparks); gl.useProgram(spark.p); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.uniformMatrix4fv(spark.u('view'), false, view); gl.uniform1f(spark.u('grown'), grown); gl.uniform1f(spark.u('time'), clock);
+    gl.uniform1f(spark.u('size'), .15 * focal * h / 2); gl.uniform3fv(spark.u('hearts'), hearts); gl.uniform1i(spark.u('deep'), 5);
+    gl.drawArrays(gl.POINTS, 0, grown < 11 ? dust.length / 5 : COUNTS[0]);
+    gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST);
     requestAnimationFrame(frame);
   }
 
