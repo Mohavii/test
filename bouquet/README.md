@@ -6,7 +6,7 @@ A paper-wrapped bouquet of 9 pink lilies on black, drawn entirely from equations
 
 ![The bouquet](preview.png)
 
-Open `index.html` in any modern browser. Drag to turn, scroll or pinch to zoom, or use the arrow keys and +/-.
+Open `index.html` in any modern browser. Drag to turn, scroll or pinch to zoom, or use the arrow keys and +/-. Double-click, or press R, to replay the intro.
 
 ## The maths
 
@@ -22,7 +22,11 @@ Open `index.html` in any modern browser. Drag to turn, scroll or pinch to zoom, 
 
 ## The text effect
 
-The scene is drawn off-screen, then split into small cells. Each cell takes the average colour beneath it and shows a slice of the running text. Depth differences between cells give the dark outlines.
+The scene is drawn off-screen, then split into small cells. Each cell takes the average colour beneath it and shows a slice of the running text. Depth differences between cells give the dark outlines. A line of text is two cells tall, so the letters stay readable while the flowers stay detailed.
+
+## The intro
+
+Every point also stores its position in the closed bud. The page blends from bud to flower while the stems grow, the paper folds round, and the bow springs out.
 
 The look is inspired by `tulip_bouquet.py` from diamondart.dev; the code here is written from scratch.
 

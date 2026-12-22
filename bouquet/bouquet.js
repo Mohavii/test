@@ -109,17 +109,19 @@ const V = {
   cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
   norm: a => V.mul(a, 1 / (hypot(...a) || 1)),
 };
-const verts = [], index = [];                    // pos3 normal3 uv2 extra2 kind ring shade tone
+const verts = [], index = [];                    // pos3 normal3 uv2 extra2 kind ring shade tone closed3 delay
+const FLOATS = 18;
 let count = 0;
 /* Any surface f(u, v) with u in [-1, 1] and v in [0, 1]; normals from partial derivatives */
-function surface(nu, nv, f, info) {
+let delay = 0;                                  // seconds into the intro when the current part starts
+function surface(nu, nv, f, info, closed = f) {  // closed(u, v): where the point sits before the flower opens
   const base = count, e = 1e-3;
   for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
     const u = i / nu * 2 - 1, v = j / nv, p = f(u, v);
     const m = max(.004, min(.996, v)), v0 = m - e, v1 = m + e;   // stay off the poles
     const uu = V.add(f(u + e, m), f(u - e, m), -1), vv = V.add(f(u, v1), f(u, v0), -1);
     const q = info(u, v, p);
-    verts.push(...p, ...V.norm(V.cross(uu, vv)), u, v, ...q);
+    verts.push(...p, ...V.norm(V.cross(uu, vv)), u, v, ...q, ...(closed === f ? p : closed(u, v)), delay);
     count++;
   }
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
@@ -131,12 +133,12 @@ const LILY = 0, GREEN = 1, SILK = 2, PAPER = 3, BLOSSOM = 4, FALLING = 5;
 const FLOWERS = 9, GOLDEN = PI * (3 - sqrt(5));
 const BIND = [0, -3.15, 0];
 
-function tube(path, radius, nu, nv, info) {
+function tube(path, radius, nu, nv, info, closed) {
   surface(nu, nv, (u, t) => {
     const a = V.norm(V.add(path(min(1, t + .002)), path(max(0, t - .002)), -1));
     const n = V.norm(V.cross(a, [0, 0, 1])), b = V.cross(a, n), r = radius(t), w = -u * PI;
     return V.add(V.add(path(t), n, r * cos(w)), b, r * sin(w));
-  }, (u, t) => info(t));
+  }, (u, t) => info(t), closed);
 }
 
 /* Lily: six tepals. Each midrib is a curve whose angle from the flower axis grows with v,
@@ -146,25 +148,30 @@ function lily(place, size, tone) {
   for (let p = 0; p < 6; p++) {
     const inner = p % 2, th = turn + p * PI / 3 + (rnd() - .5) * .10, c = cos(th), s = sin(th);
     const L = (inner ? 1.10 : 1.14) * size * mix(.95, 1.05, rnd()), a = inner ? .30 : .38, b = mix(1.45, 1.95, rnd());
-    const phi = v => a + b * pow(v, 1.4), N = 60, rib = [[.05 * size, 0]];
-    for (let i = 0; i < N; i++) { const f = phi((i + .5) / N); rib.push([rib[i][0] + sin(f) * L / N, rib[i][1] + cos(f) * L / N]); }
     const edge = smoothCurve(64, 5), sway = smoothCurve(64, 2), start = rnd(), W = (inner ? .43 : .32) * size;
-    surface(16, 34, (u, v) => {
+    const tepal = (phi, wide) => {
+      const N = 60, rib = [[.05 * size, 0]];
+      for (let i = 0; i < N; i++) { const f = phi((i + .5) / N); rib.push([rib[i][0] + sin(f) * L / N, rib[i][1] + cos(f) * L / N]); }
+      return (u, v) => {
       v = max(0, min(1, v));
       const i = min(N - 1, v * N | 0), f = v * N - i, r = mix(rib[i][0], rib[i + 1][0], f), y = mix(rib[i][1], rib[i + 1][1], f), g = phi(v);
-      const half = W * pow(v + .02, .62) * pow(1 - v, .62) + .015, across = u * half + .05 * v * v * sway(start + v * .3);
+      const half = wide * W * pow(v + .02, .62) * pow(1 - v, .62) + .015, across = u * half + .05 * v * v * sway(start + v * .3);
       const up = half * .34 * u * u - .022 * exp(-((u / .13) ** 2)) * (1 - v) + .022 * u * u * edge(start + v * .5 + (u > 0 ? .5 : 0)) * v;
       const R = r - cos(g) * up, Y = y + sin(g) * up;        // the trough of the tepal, along its normal
       return place(R * c - across * s, Y, R * s + across * c);
-    }, (u, v) => [0, 0, LILY, inner, mix(.55, 1, min(1, v * 3)), tone]);
+      };
+    };
+    // Open flower, and the bud it unfolds from: phi swings from outward to inward, so the tips meet
+    surface(16, 34, tepal(v => a + b * pow(v, 1.4), 1), (u, v) => [0, 0, LILY, inner, mix(.55, 1, min(1, v * 3)), tone], tepal(v => .30 * cos(PI * v), .62));
   }
+  const hidden = () => place(0, .1, 0);
   for (let j = 0; j < 7; j++) {                    // six stamens and a pistil
     const pistil = j == 6, th = turn + (j + .5) * PI / 3, out = pistil ? .05 : .30, tall = (pistil ? .84 : .70) * size;
     const line = t => { const x = (pistil ? out * t : .03 + out * pow(t, 1.8)) * size; return place(x * cos(th), tall * t, x * sin(th)); };
-    tube(t => line(1 - t), () => pistil ? .022 : .014, 6, 10, () => [0, 0, BLOSSOM, 2, 1, 1]);
+    tube(t => line(1 - t), () => pistil ? .022 : .014, 6, 10, () => [0, 0, BLOSSOM, 2, 1, 1], hidden);
     const tip = line(1), l = pistil ? .035 : .085, w = pistil ? .045 : .030, d = [-sin(th), 0, cos(th)];
     surface(8, 6, (u, v) => { const m = sin(PI * v), x = w * m * cos(-u * PI), y = w * m * sin(-u * PI), z = -l * cos(PI * v);
-      return [tip[0] + d[0] * z + d[2] * x, tip[1] + y, tip[2] + d[2] * z - d[0] * x]; }, () => [0, 0, BLOSSOM, pistil ? 2 : 1, 1, 1]);
+      return [tip[0] + d[0] * z + d[2] * x, tip[1] + y, tip[2] + d[2] * z - d[0] * x]; }, () => [0, 0, BLOSSOM, pistil ? 2 : 1, 1, 1], hidden);
   }
 }
 
@@ -258,7 +265,7 @@ function fallingPetal(k) {
   const base = count, tone = rnd();
   surface(6, 8, (u, v) => [size * .42 * pow(sin(PI * (.1 + .82 * v)), .7) * u, size * (.16 * u * u + .25 * (v - .5) ** 2), size * (v - .5)],
     () => [start, spin, FALLING, 0, 1, tone]);
-  for (let i = base; i < count; i++) { verts[i * 14 + 6] = far * cos(az); verts[i * 14 + 7] = far * sin(az); }
+  for (let i = base; i < count; i++) { verts[i * FLOATS + 6] = far * cos(az); verts[i * FLOATS + 7] = far * sin(az); }
 }
 
 function ribbon() {
@@ -278,12 +285,25 @@ function ribbon() {
 /* ---------- 4. Drawing ---------- */
 const VS = `#version 300 es
 precision highp float; precision highp int;
-layout(location=0) in vec3 pos; layout(location=1) in vec3 nor; layout(location=2) in vec4 uvt; layout(location=3) in vec4 inf;
-uniform mat4 view, light; uniform float time;
+layout(location=0) in vec3 pos; layout(location=1) in vec3 nor; layout(location=2) in vec4 uvt; layout(location=3) in vec4 inf; layout(location=4) in vec4 born;
+uniform mat4 view, light; uniform float time, grown;
 out vec3 P, N, L; out vec4 T; flat out float kind, ring; out float shade, tone;
 void main(){
-  vec3 p = pos; float s = pow(clamp((p.y + 3.) / 3., 0., 1.6), 2.);
-  vec3 nn = nor; vec4 uvw = uvt;
+  /* Intro: everything grows out of the knot, buds open, paper folds round, the bow springs out */
+  const vec3 knot = vec3(0., -3.15, 0.);
+  vec3 p = pos, nn = nor;
+  if (inf.x < 1.5 || (inf.x > 3.5 && inf.x < 4.5)) {
+    float up = 1. - pow(1. - clamp((grown - born.w) / 1.7, 0., 1.), 3.), open = smoothstep(0., 1., (grown - 1.5 - born.w * 1.5) / 2.1);
+    p = knot + (mix(born.xyz, pos, open) - knot) * up;
+  } else if (inf.x > 2.5 && inf.x < 3.5) {
+    float w = smoothstep(0., 1., (grown - 1.7) / 2.1), a = atan(p.x, p.z), b = (a < 0. ? -1. : 1.) * (3.14159 - (3.14159 - abs(a)) * w), t = b - a;
+    p = vec3(sin(b) * length(pos.xz) * mix(.7, 1., w), knot.y + (p.y - knot.y) * w, cos(b) * length(pos.xz) * mix(.7, 1., w));
+    nn = vec3(nn.x * cos(t) + nn.z * sin(t), nn.y, nn.z * cos(t) - nn.x * sin(t));
+  } else if (inf.x < 2.5) {
+    float x = clamp((grown - 3.5) / .9, 0., 1.) - 1.; p = knot + (p - knot) * (1. + 2.7 * x * x * x + 1.7 * x * x);
+  } else p *= smoothstep(4.4, 5.6, grown);
+  float s = pow(clamp((p.y + 3.) / 3., 0., 1.6), 2.);
+  vec4 uvw = uvt;
   if (inf.x > 4.5) {                             // Rodrigues rotation while drifting down
     float f = fract(uvt.z + time * .035), a = uvt.w * 6.28 + time * (.6 + uvt.w);
     vec3 k = normalize(vec3(sin(uvt.w * 40.), .6, cos(uvt.w * 57.)));
@@ -345,31 +365,37 @@ void main(){
   c = c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14);
   color = vec4(pow(clamp(c, 0., 1.), vec3(1. / 2.2)), 1.);         // alpha 1 = something is here
 }`;
-/* Each cell takes the average colour under it and shows a slice of the running text */
-const TEXT = `#version 300 es
+/* One pixel per cell: the average colour under it, darkened at depth edges and in creases */
+const CELL = `#version 300 es
 precision highp float;
-uniform sampler2D scene, words, deep; uniform vec2 lens; uniform vec2 cell, grid; uniform float time, high;
+uniform sampler2D scene, deep; uniform vec2 grid, lens;
 out vec4 color;
 float dist(vec2 id){ return lens.y * 2. / (lens.x + 1. - 2. * textureLod(deep, (id + .5) / grid, 0.).r); }
+void main(){
+  vec2 g = floor(gl_FragCoord.xy); ivec2 c = ivec2(int(g.x), int(g.y) * 2);
+  vec4 a = .5 * (texelFetch(scene, c, 2) + texelFetch(scene, c + ivec2(0, 1), 2));
+  if (a.a < .4) { color = vec4(0.); return; }
+  float here = dist(g), front = here, around = 0.;
+  for (int i = 0; i < 4; i++) { vec2 o = i == 0 ? vec2(1, 0) : i == 1 ? vec2(-1, 0) : i == 2 ? vec2(0, 1) : vec2(0, -1); front = min(front, dist(g + o)); }
+  for (int i = 0; i < 12; i++) { float q = float(i) * 2.4; around += clamp(here - dist(g + vec2(cos(q) * 1.5, sin(q)) * (1.5 + .45 * float(i))), 0., .8); }
+  color = vec4(a.rgb / a.a * (1. - .50 * smoothstep(.05, .30, here - front)) * (1. - .70 * smoothstep(.05, .6, around / 12.)), 1.);
+}`;
+/* Running text over the cells; a line of text is two cells tall, so letters are large and shapes stay fine */
+const TEXT = `#version 300 es
+precision highp float;
+uniform sampler2D cells, words; uniform vec2 cell, grid; uniform float time, high;
+out vec4 color;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void main(){
-  vec2 px = vec2(gl_FragCoord.x, high - gl_FragCoord.y), id = floor(px / cell), in_ = fract(px / cell);
-  ivec2 c = ivec2(int(id.x), int(grid.y - 1. - id.y) * 2);
-  vec4 a = .5 * (texelFetch(scene, c, 3) + texelFetch(scene, c + ivec2(0, 1), 3));
-  float solid = a.a;
-  float row = mod(id.y * 7., ${ROWS}.), scale = cell.y / ${ROW_H}.;
-  vec2 uv = vec2((px.x / scale + id.y * 613.) / ${ROW_W}., (row + in_.y) / ${ROWS}.);
+  vec2 px = vec2(gl_FragCoord.x, high - gl_FragCoord.y), id = floor(px / cell);
+  vec4 k = texelFetch(cells, ivec2(int(id.x), int(grid.y - 1. - id.y)), 0);
+  float tall = cell.y * 2., line = floor(px.y / tall), row = mod(line * 7., ${ROWS}.), scale = tall / ${ROW_H}.;
+  vec2 uv = vec2((px.x / scale + line * 613.) / ${ROW_W}., (row + fract(px.y / tall)) / ${ROWS}.);
   float word = textureGrad(words, uv, vec2(1. / scale / ${ROW_W}., 0.), vec2(0., 1. / scale / ${ROWS * ROW_H}.)).r;
   vec3 o = vec3(0.);
-  if (solid > .4) {
-    vec3 k = a.rgb / solid;
-    vec2 g = vec2(id.x, grid.y - 1. - id.y); float here = dist(g), front = here, around = 0.;
-    for (int i = 0; i < 4; i++) { vec2 o4 = i == 0 ? vec2(1, 0) : i == 1 ? vec2(-1, 0) : i == 2 ? vec2(0, 1) : vec2(0, -1); front = min(front, dist(g + o4)); }
-    for (int i = 0; i < 12; i++) { float q = float(i) * 2.4; around += clamp(here - dist(g + vec2(cos(q) * 1.8, sin(q)) * (1.5 + .45 * float(i))), 0., .8); }
-    k *= (1. - .50 * smoothstep(.05, .30, here - front)) * (1. - .70 * smoothstep(.05, .6, around / 12.));
-    o = k * (.66 + .60 * word) + word * .05 * k;
-  } else {
-    vec2 star = floor(px / (cell.y * 2.)), f = fract(px / (cell.y * 2.)) - .5;
+  if (k.a > .5) o = k.rgb * (.54 + .84 * word) + word * .03;
+  else {
+    vec2 star = floor(px / (cell.y * 2.5)), f = fract(px / (cell.y * 2.5)) - .5;
     float h = hash(star), tw = .5 + .5 * sin(time * (.4 + h * 40. - floor(h * 40.)) + h * 900.);
     if (h > .986) o = vec3(1., .72, .42) * tw * .55 * max(step(abs(f.x), .05) * step(abs(f.y), .2), step(abs(f.y), .05) * step(abs(f.x), .2));
   }
@@ -390,10 +416,11 @@ function start() {
   const gl = canvas.getContext('webgl2', {antialias: false, alpha: false, powerPreference: 'high-performance'});
   if (!gl) { msg.textContent = 'This bouquet needs WebGL 2. Please open it in an up-to-date browser.'; return; }
 
-  for (let k = 0; k < FLOWERS; k++) flower(k);
-  for (let k = 0; k < 13; k++) leaf(k, 13);
-  for (let k = 0; k < 90; k++) spray(k, 90);
-  for (let k = 0; k < 4; k++) bud(k);
+  for (let k = 0; k < FLOWERS; k++) { delay = k * .11; flower(k); }
+  for (let k = 0; k < 13; k++) { delay = .2 + k * .04; leaf(k, 13); }
+  for (let k = 0; k < 90; k++) { delay = 1 + k * .012; spray(k, 90); }
+  for (let k = 0; k < 4; k++) { delay = .7 + k * .15; bud(k); }
+  delay = 0;
   paper(); ribbon();
   for (let k = 0; k < 34; k++) fallingPetal(k);
 
@@ -401,11 +428,11 @@ function start() {
     for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const h = gl.createShader(t);
       gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(h)); gl.attachShader(p, h); }
     gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
-    return {p, u: n => gl.getUniformLocation(p, n)}; };
-  const main = program(VS, FS), dark = program(VS, DEPTH), type = program(QUAD, TEXT);
+    const at = {}; return {p, u: n => n in at ? at[n] : at[n] = gl.getUniformLocation(p, n)}; };
+  const main = program(VS, FS), dark = program(VS, DEPTH), shade = program(QUAD, CELL), type = program(QUAD, TEXT);
 
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
-  [[3, 0], [3, 12], [4, 24], [4, 40]].forEach(([n, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 56, o); });
+  [[3, 0], [3, 12], [4, 24], [4, 40], [4, 56]].forEach(([n, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, FLOATS * 4, o); });
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(index), gl.STATIC_DRAW);
   const total = index.length; verts.length = index.length = 0;
 
@@ -420,7 +447,7 @@ function start() {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, G, G, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba); gl.generateMipmap(gl.TEXTURE_2D); smooth(gl.TEXTURE_2D);
 
   // Shadow map
-  const M = 2048, shadow = gl.createTexture(), fb = gl.createFramebuffer(), D = gl.TEXTURE_2D;
+  const M = 1536, shadow = gl.createTexture(), fb = gl.createFramebuffer(), D = gl.TEXTURE_2D;
   gl.activeTexture(gl.TEXTURE2); gl.bindTexture(D, shadow); gl.texStorage2D(D, 1, gl.DEPTH_COMPONENT24, M, M);
   gl.texParameteri(D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
   gl.texParameteri(D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -432,18 +459,24 @@ function start() {
   gl.activeTexture(gl.TEXTURE3); gl.bindTexture(D, gl.createTexture());
   gl.texImage2D(D, 0, gl.R8, gl.RED, gl.UNSIGNED_BYTE, runningText()); gl.generateMipmap(D); smooth(D);
 
-  // Off-screen picture: 8 x 16 samples per text cell, so mip level 3 is the cell average
-  const multi = gl.createFramebuffer(), flat = gl.createFramebuffer(), rbc = gl.createRenderbuffer(), rbd = gl.createRenderbuffer();
-  let picture = null, depth = null, cw = 0, ch = 0, cols = 0, rows = 0;
+  // Off-screen picture: 4 x 8 samples per cell, so mip level 2 is the cell average
+  const multi = gl.createFramebuffer(), flat = gl.createFramebuffer(), rbc = gl.createRenderbuffer(), rbd = gl.createRenderbuffer(), small = gl.createFramebuffer();
+  let picture = null, depth = null, cells = null, low = 0, cw = 0, ch = 0, cols = 0, rows = 0;
   function resize(w, h, dpr) {
     canvas.width = w; canvas.height = h;
-    ch = Math.round(max(3.8, min(9, min(innerWidth * 1.35, innerHeight) / 165)) * dpr); cw = Math.round(ch * .56);
+    // Text lines: about 15 px on a desktop, 7 px on a phone
+    ch = Math.round(max(3.5, min(9, min(innerWidth * 1.35, innerHeight) / 135)) * dpr); cw = Math.round(ch * .62);
     cols = Math.ceil(w / cw); rows = Math.ceil(h / ch);
-    const W = cols * 8, HH = rows * 16, n = min(4, gl.getParameter(gl.MAX_SAMPLES));
+    const W = cols * 4, HH = rows * 8, n = min(low ? 0 : 4, gl.getParameter(gl.MAX_SAMPLES));
     gl.deleteTexture(picture); picture = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(D, picture); gl.texStorage2D(D, 4, gl.RGBA8, W, HH);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(D, picture); gl.texStorage2D(D, 3, gl.RGBA8, W, HH);
     gl.texParameteri(D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST); gl.texParameteri(D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.bindFramebuffer(gl.FRAMEBUFFER, flat); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, D, picture, 0);
+    gl.deleteTexture(cells); cells = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(D, cells); gl.texStorage2D(D, 1, gl.RGBA8, cols, rows);
+    gl.texParameteri(D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, small); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, D, cells, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, flat);
     gl.deleteTexture(depth); depth = gl.createTexture();
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(D, depth); gl.texStorage2D(D, 1, gl.DEPTH_COMPONENT24, W, HH);
     gl.texParameteri(D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
@@ -461,6 +494,9 @@ function start() {
   const q = new URLSearchParams(location.search);     // ?yaw=1.2&still freezes a view
   let yaw = +(q.get('yaw') || 0), pitch = +(q.get('pitch') || .26), zoom = +(q.get('zoom') || 1), swing = 0, last = 0;
   const frozen = still || q.has('still');
+  let grown = q.has('t') ? +q.get('t') : frozen ? 99 : 0, slow = 0, frames = 0;   // ?t=2 freezes the intro at 2 s
+  const replay = () => { if (!q.has('t')) grown = 0; };
+  canvas.ondblclick = replay;
   const fingers = new Map(); let gap = 0;
   const clampView = () => { pitch = max(-.35, min(1.35, pitch)); zoom = max(.6, min(3.2, zoom)); };
   canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); gap = 0; };
@@ -472,17 +508,21 @@ function start() {
   canvas.onpointerup = canvas.onpointercancel = e => { fingers.delete(e.pointerId); gap = 0; };
   canvas.addEventListener('wheel', e => { e.preventDefault(); zoom *= exp(-e.deltaY * .0012); clampView(); }, {passive: false});
   canvas.onkeydown = e => { const k = {ArrowLeft: [-.12, 0], ArrowRight: [.12, 0], ArrowUp: [0, .08], ArrowDown: [0, -.08]}[e.key];
-    if (k) { yaw += k[0]; pitch += k[1]; } else if (e.key == '+' || e.key == '=') zoom *= 1.1; else if (e.key == '-') zoom /= 1.1; else return;
+    if (k) { yaw += k[0]; pitch += k[1]; } else if (e.key == '+' || e.key == '=') zoom *= 1.1; else if (e.key == '-') zoom /= 1.1; else if (e.key == 'r') replay(); else return;
     e.preventDefault(); clampView(); };
 
   function frame(ms) {
     const t = ms / 1000, dt = min(.05, t - last); last = t;
-    if (!frozen && !fingers.size) swing += dt;          // sways left and right so the wrap stays in front
-    const turn = yaw + .55 * sin(swing * .28);
-    const dpr = min(devicePixelRatio || 1, 2), w = max(1, innerWidth * dpr | 0), h = max(1, innerHeight * dpr | 0);
+    if (!q.has('t')) grown += dt;
+    // Slow graphics card: drop anti-aliasing first, then render fewer screen pixels
+    if (frames++ > 20) { slow += min(.1, dt); if (frames > 80) { if (slow / 60 > 1 / 38 && low < 2) { low++; canvas.width = 0; } frames = 21; slow = 0; } }
+    const arrive = pow(1 - min(1, grown / 4.4), 3);     // the camera swings in while the bouquet forms
+    if (!frozen && !fingers.size && grown > 5) swing += dt;          // sways left and right so the wrap stays in front
+    const turn = yaw + .55 * sin(swing * .28) - 1.1 * arrive;
+    const dpr = min(devicePixelRatio || 1, low > 1 ? 1 : 2), w = max(1, innerWidth * dpr | 0), h = max(1, innerHeight * dpr | 0);
     if (canvas.width != w || canvas.height != h) resize(w, h, dpr);
     const aspect = cols * cw / (rows * ch), fov = .5, focal = 1 / Math.tan(fov / 2);
-    const dist = max(3.72, 3.35 / aspect) * focal / zoom + 1.2;
+    const dist = max(3.72, 3.35 / aspect) * focal / zoom * (1 - .18 * arrive) + 1.2;
     const mid = [0, mix(-1.32, -.1, min(1, max(0, (zoom - 1) / 1.2))), 0];
     const dir = (y, p) => [sin(y) * cos(p), sin(p), cos(y) * cos(p)];
     const eye = V.add(mid, dir(-turn, pitch), dist), sun = dir(-turn - .62, .80), rim = dir(-turn + 2.5, .5);
@@ -492,25 +532,29 @@ function start() {
     const clock = frozen ? 0 : t;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, M, M); gl.clear(gl.DEPTH_BUFFER_BIT);
-    gl.useProgram(dark.p); gl.uniformMatrix4fv(dark.u('view'), false, light); gl.uniform1f(dark.u('time'), clock);
+    gl.useProgram(dark.p); gl.uniformMatrix4fv(dark.u('view'), false, light); gl.uniform1f(dark.u('time'), clock); gl.uniform1f(dark.u('grown'), grown);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(D, null);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2); gl.drawElements(gl.TRIANGLES, total, gl.UNSIGNED_INT, 0); gl.disable(gl.POLYGON_OFFSET_FILL);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, multi); gl.viewport(0, 0, cols * 8, rows * 16); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, multi); gl.viewport(0, 0, cols * 4, rows * 8); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.bindTexture(D, shadow); gl.useProgram(main.p);
     gl.uniformMatrix4fv(main.u('view'), false, view); gl.uniformMatrix4fv(main.u('light'), false, light);
-    gl.uniform3fv(main.u('eye'), eye); gl.uniform3fv(main.u('sun'), sun); gl.uniform3fv(main.u('rim'), rim); gl.uniform1f(main.u('time'), clock);
+    gl.uniform3fv(main.u('eye'), eye); gl.uniform3fv(main.u('sun'), sun); gl.uniform3fv(main.u('rim'), rim); gl.uniform1f(main.u('time'), clock); gl.uniform1f(main.u('grown'), grown);
     gl.uniform1i(main.u('grain'), 1); gl.uniform1i(main.u('shadow'), 2);
     gl.drawElements(gl.TRIANGLES, total, gl.UNSIGNED_INT, 0);
 
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, multi); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, flat);
-    gl.blitFramebuffer(0, 0, cols * 8, rows * 16, 0, 0, cols * 8, rows * 16, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    gl.blitFramebuffer(0, 0, cols * 4, rows * 8, 0, 0, cols * 4, rows * 8, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(D, picture); gl.generateMipmap(D);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.useProgram(type.p); gl.uniform1i(type.u('scene'), 4); gl.uniform1i(type.u('words'), 3); gl.uniform1i(type.u('deep'), 5);
-    gl.uniform2f(type.u('lens'), (far + near) / (far - near), far * near / (far - near));
-    gl.uniform2f(type.u('cell'), cw, ch); gl.uniform2f(type.u('grid'), cols, rows); gl.uniform1f(type.u('time'), clock); gl.uniform1f(type.u('high'), h);
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, small); gl.viewport(0, 0, cols, rows); gl.useProgram(shade.p);
+    gl.uniform1i(shade.u('scene'), 4); gl.uniform1i(shade.u('deep'), 5); gl.uniform2f(shade.u('grid'), cols, rows);
+    gl.uniform2f(shade.u('lens'), (far + near) / (far - near), far * near / (far - near));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.useProgram(type.p);
+    gl.uniform1i(type.u('cells'), 6); gl.uniform1i(type.u('words'), 3);
+    gl.uniform2f(type.u('cell'), cw, ch); gl.uniform2f(type.u('grid'), cols, rows); gl.uniform1f(type.u('time'), clock); gl.uniform1f(type.u('high'), h);
+    gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.DEPTH_TEST);
     requestAnimationFrame(frame);
   }
 
